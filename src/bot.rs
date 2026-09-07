@@ -36,22 +36,57 @@ macro_rules! get_input_vector {
     }};
 }
 
+enum PlayerType {
+    Friend,
+    Foe,
+    Neutral,
+}
+
+struct Player {
+    id: i16,
+    score: i16,
+    player_type: PlayerType,
+}
+
+impl Player {
+    fn new(id: i16, score: i16, player_type: PlayerType) -> Self {
+        Player {
+            id,
+            score,
+            player_type,
+        }
+    }
+}
+
 pub struct OutOfBoundsError;
 
 enum SquareType {
-    Plains,
-    River,
-    Mountains,
+    Plains(Option<PlayerType>),
+    River(Option<PlayerType>),
+    Mountains(Option<PlayerType>),
     Poi,
     Town(Town),
 }
 
+// @mor is there a nicer way of doing this?
+impl SquareType {
+    fn update_tracks(&mut self, owner: PlayerType) {
+        match self {
+            Self::Plains(track) => *track = Some(owner),
+            Self::River(track) => *track = Some(owner),
+            Self::Mountains(track) => *track = Some(owner),
+            _ => {}
+        }
+    }
+}
+
+// TODO: figure out if we also wanna print tracks. I'd say maybe, probably not
 impl Display for SquareType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let c = match self {
-            Self::Plains => "🌱",
-            Self::River => "🌊",
-            Self::Mountains => "⛰️",
+            Self::Plains(_) => "🌱",
+            Self::River(_) => "🌊",
+            Self::Mountains(_) => "⛰️",
             Self::Poi => "🗼",
             Self::Town(_) => "🏢",
         }
@@ -63,9 +98,9 @@ impl Display for SquareType {
 impl From<&String> for SquareType {
     fn from(s: &String) -> Self {
         match s.as_str() {
-            "0" => SquareType::Plains,
-            "1" => SquareType::River,
-            "2" => SquareType::Mountains,
+            "0" => SquareType::Plains(None),
+            "1" => SquareType::River(None),
+            "2" => SquareType::Mountains(None),
             "3" => SquareType::Poi,
             _ => panic!("Invalid input, got {}", s),
         }
@@ -74,7 +109,7 @@ impl From<&String> for SquareType {
 
 struct Square {
     region_id: i16,
-    kind: SquareType,
+    square_type: SquareType,
 }
 
 impl Square {
@@ -82,18 +117,22 @@ impl Square {
         let square_inputs = get_input_vector!();
         Self {
             region_id: parse_number!(square_inputs[0]),
-            kind: SquareType::from(&square_inputs[1]),
+            square_type: SquareType::from(&square_inputs[1]),
         }
     }
 
     fn change_kind(&mut self, kind: SquareType) {
-        self.kind = kind;
+        self.square_type = kind;
+    }
+
+    fn update_tracks(&mut self, owner: PlayerType) {
+        self.square_type.update_tracks(owner);
     }
 }
 
 impl Display for Square {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.kind)
+        write!(f, "{}", self.square_type)
     }
 }
 
@@ -136,7 +175,7 @@ impl Map2D {
 
     fn add_town_to_map(&mut self, town: &Town) {
         let square = &mut self[town.coord];
-        square.kind = SquareType::Town(town.clone());
+        square.square_type = SquareType::Town(town.clone());
     }
 
     fn print(&self) {
@@ -206,9 +245,11 @@ impl PartialEq for Town {
  **/
 pub fn main() {
     let my_id = get_input!(i16);
+    let friend = Player::new(my_id, 0, PlayerType::Friend);
+    let foe = Player::new(my_id ^ 1, 0, PlayerType::Foe);
+
     let width = get_input!(i16);
     let height = get_input!(i16);
-
     let mut map = Map2D::get_new(width, height);
 
     let town_count = get_input!(i16);
@@ -226,13 +267,27 @@ pub fn main() {
     loop {
         let my_score = get_input!(i16);
         let foe_score = get_input!(i16);
-        for i in 0..height as usize {
-            for j in 0..width as usize {
+        for y in 0..height as usize {
+            for x in 0..width as usize {
                 let inputs = get_input_vector!();
                 let tracks_owner = parse_number!(inputs[0]);
-                let instability = parse_number!(inputs[1]); // region inked (destroyed) when this >= 3.
-                let inked = parse_number!(inputs[2]); // true if region is destroyed.
-                let part_of_active_connections = inputs[3].trim().to_string(); // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
+
+                // TODO: This assumes that tracks can't disappear. Not sure if that is true
+                if tracks_owner != -1 {
+                    let owner = match tracks_owner {
+                        2 => PlayerType::Neutral,
+                        my_id => PlayerType::Friend,
+                        _ => PlayerType::Foe,
+                    };
+                    let coord = Coord { x, y };
+                    map[coord].update_tracks(owner);
+                }
+
+                // not for this league
+                // let instability = parse_number!(inputs[1]); // region inked (destroyed) when this >= 3.
+                // let inked = parse_number!(inputs[2]); // true if region is destroyed.
+
+                // let part_of_active_connections = inputs[3].trim().to_string(); // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
             }
         }
 
