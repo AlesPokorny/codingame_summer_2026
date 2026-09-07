@@ -1,7 +1,9 @@
 #![allow(dead_code)]
 #![allow(unused_variables)]
 
+use std::fmt::Display;
 use std::io;
+use std::ops::{Index, IndexMut};
 
 macro_rules! parse_type {
     ($x:expr, $t:ident) => {
@@ -34,11 +36,28 @@ macro_rules! get_input_vector {
     }};
 }
 
+pub struct OutOfBoundsError;
+
 enum SquareType {
     Plains,
     River,
     Mountains,
     Poi,
+    Town(Town),
+}
+
+impl Display for SquareType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let c = match self {
+            Self::Plains => "🌱",
+            Self::River => "🌊",
+            Self::Mountains => "⛰️",
+            Self::Poi => "🗼",
+            Self::Town(_) => "🏢",
+        }
+        .to_owned();
+        write!(f, "{}", c)
+    }
 }
 
 impl From<&String> for SquareType {
@@ -66,6 +85,41 @@ impl Square {
             kind: SquareType::from(&square_inputs[1]),
         }
     }
+
+    fn change_kind(&mut self, kind: SquareType) {
+        self.kind = kind;
+    }
+}
+
+impl Display for Square {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.kind)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Coord {
+    x: usize,
+    y: usize,
+}
+
+impl Coord {
+    fn from_i16(x: i16, y: i16, max_x: i16, max_y: i16) -> Result<Self, OutOfBoundsError> {
+        if (0..max_x).contains(&x) & (0..max_y).contains(&y) {
+            return Ok(Self {
+                x: x as usize,
+                y: y as usize,
+            });
+        }
+        Err(OutOfBoundsError)
+    }
+
+    fn from_i16_unsafe(x: i16, y: i16) -> Self {
+        Self {
+            x: x as usize,
+            y: y as usize,
+        }
+    }
 }
 
 struct Map2D {
@@ -79,6 +133,72 @@ impl Map2D {
             .collect::<Vec<Vec<Square>>>();
         Map2D { map }
     }
+
+    fn add_town_to_map(&mut self, town: &Town) {
+        let square = &mut self[town.coord];
+        square.kind = SquareType::Town(town.clone());
+    }
+
+    fn print(&self) {
+        for row in self.map.iter() {
+            let mut row_s = "".to_owned();
+            for square in row {
+                row_s += square.to_string().as_str();
+            }
+            eprintln!("{}", row_s);
+        }
+    }
+}
+
+impl Index<Coord> for Map2D {
+    type Output = Square;
+
+    fn index(&self, index: Coord) -> &Self::Output {
+        &self.map[index.y][index.x]
+    }
+}
+
+impl IndexMut<Coord> for Map2D {
+    fn index_mut(&mut self, index: Coord) -> &mut Self::Output {
+        &mut self.map[index.y][index.x]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct TownID(i16);
+
+#[derive(Clone)]
+struct Town {
+    id: TownID,
+    coord: Coord,
+    desired_connections: Vec<TownID>,
+}
+
+impl Town {
+    fn get() -> Self {
+        let inputs = get_input_vector!();
+        let desired_connections = if inputs[3].len() > 1 {
+            inputs[3]
+                .trim()
+                .split(",")
+                .map(|x| TownID(parse_number!(x)))
+                .collect()
+        } else {
+            vec![]
+        };
+
+        Self {
+            id: TownID(parse_number!(inputs[0])),
+            coord: Coord::from_i16_unsafe(parse_number!(inputs[1]), parse_number!(inputs[2])),
+            desired_connections,
+        }
+    }
+}
+
+impl PartialEq for Town {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
 }
 
 /**
@@ -88,16 +208,19 @@ pub fn main() {
     let my_id = get_input!(i16);
     let width = get_input!(i16);
     let height = get_input!(i16);
-    let map = Map2D::get_new(width, height);
+
+    let mut map = Map2D::get_new(width, height);
 
     let town_count = get_input!(i16);
-    for i in 0..town_count as usize {
-        let inputs = get_input_vector!();
-        let town_id = parse_number!(inputs[0]);
-        let town_x = parse_number!(inputs[1]);
-        let town_y = parse_number!(inputs[2]);
-        let desired_connections = inputs[3].trim().to_string(); // comma-separated town ids e.g. 0,1,2,3
-    }
+    let towns: Vec<Town> = (0..town_count)
+        .map(|_| {
+            let town = Town::get();
+            map.add_town_to_map(&town);
+            town
+        })
+        .collect();
+
+    map.print();
 
     // game loop
     loop {
