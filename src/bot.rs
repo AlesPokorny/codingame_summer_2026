@@ -215,29 +215,55 @@ impl Debug for Coord {
     }
 }
 
+#[derive(Clone)]
+struct Region {
+    coords: Vec<Coord>,
+    instability: u8,
+}
+
+impl Region {
+    fn empty() -> Self {
+        Region {
+            coords: Vec::new(),
+            instability: 0,
+        }
+    }
+
+    fn new(coord: Coord) -> Self {
+        Region {
+            coords: vec![coord],
+            instability: 0,
+        }
+    }
+
+    fn add_coord(&mut self, coord: Coord) {
+        self.coords.push(coord);
+    }
+
+    fn is_inkable(&self) -> bool {
+        self.instability < 4
+    }
+}
+
 struct Map2D {
     map: Vec<Vec<Square>>,
-    region_inkable: Vec<bool>,
-    regions: Vec<Vec<Coord>>,
+    regions: Vec<Region>,
 }
 
 impl Map2D {
     fn get_new(width: i16, height: i16) -> Self {
-        let mut max_region_id = 0;
-        let mut regions: Vec<Vec<Coord>> = Vec::with_capacity(40);
+        let mut regions: Vec<Region> = Vec::with_capacity(40);
         let map = (0..height)
             .map(|y| {
                 (0..width)
                     .map(|x| {
                         let square = Square::get();
-                        max_region_id = max_region_id.max(square.region_id);
-
                         match regions.get_mut(square.region_id) {
-                            Some(region) => region.push(Coord::from_i16_unsafe(x, y)),
+                            Some(region) => region.add_coord(Coord::from_i16_unsafe(x, y)),
                             None => {
                                 let mut region_extender =
-                                    vec![vec![]; square.region_id - regions.len()];
-                                region_extender.push(vec![Coord::from_i16_unsafe(x, y)]);
+                                    vec![Region::empty(); square.region_id - regions.len()];
+                                region_extender.push(Region::new(Coord::from_i16_unsafe(x, y)));
 
                                 regions.append(&mut region_extender);
                             }
@@ -248,18 +274,17 @@ impl Map2D {
             })
             .collect::<Vec<Vec<Square>>>();
 
-        Map2D {
-            map,
-            region_inkable: vec![true; (max_region_id) + 1],
-            regions,
-        }
+        Map2D { map, regions }
     }
 
     fn add_town_to_map(&mut self, town: &Town) {
         let region_id = self[town.coord].region_id;
 
         self[town.coord].change_type(SquareType::Town(town.clone()));
-        self.region_inkable[region_id] = false;
+
+        if let Some(region) = self.regions.get_mut(region_id) {
+            region.instability = 4;
+        }
     }
 
     fn print(&self) {
@@ -395,7 +420,7 @@ pub fn main() {
                         _ => panic!("Oops, I did it again! {}", tracks_owner),
                     };
 
-                    if owner == PlayerType::Foe && map.region_inkable[map[coord].region_id] {
+                    if owner == PlayerType::Foe && map.regions[map[coord].region_id].is_inkable() {
                         inkable_enemy_tracks.push((coord, instability));
                     }
 
