@@ -5,6 +5,8 @@ use std::fmt::Display;
 use std::io;
 use std::ops::{Index, IndexMut};
 
+use itertools::Itertools;
+
 macro_rules! parse_type {
     ($x:expr, $t:ident) => {
         $x.parse::<$t>().unwrap()
@@ -36,6 +38,35 @@ macro_rules! get_input_vector {
     }};
 }
 
+enum Action {
+    PlaceTracks(Coord),
+    AutoPlace(Coord, Coord),
+    DisruptTracks(Coord),
+    DisruptRegion(usize),
+    Wait,
+}
+
+impl Display for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            Self::PlaceTracks(coordinates) => {
+                format!("PLACE_TRACKS {} {}", coordinates.x, coordinates.y)
+            }
+            Self::AutoPlace(from, to) => {
+                format!("AUTOPLACE {} {} {} {}", from.x, from.y, to.x, to.y)
+            }
+            Self::DisruptTracks(coordinates) => {
+                format!("DISRUPT {} {}", coordinates.x, coordinates.y)
+            }
+            Self::DisruptRegion(region_id) => format!("DISRUPT {region_id}"),
+            Self::Wait => "WAIT".to_owned(),
+        };
+
+        write!(f, "{}", s)
+    }
+}
+
+#[derive(Eq, PartialEq)]
 enum PlayerType {
     Me,
     Foe,
@@ -76,9 +107,9 @@ impl Display for SquareType {
         let c = match self {
             Self::Plains => "🌱",
             Self::River => "🌊",
-            Self::Mountains => "⛰️",
+            Self::Mountains => "🌋",
             Self::Poi => "🗼",
-            Self::Town(_) => "🏢",
+            Self::Town(_) => "🏘️",
             Self::Inked => "⬛",
             Self::Tracks(player_type) => match player_type {
                 PlayerType::Foe => "⚔️",
@@ -271,10 +302,18 @@ pub fn main() {
     loop {
         let my_score = get_input!(i16);
         let foe_score = get_input!(i16);
+
+        let mut enemy_tracks = vec![];
+
         for y in 0..height as usize {
             for x in 0..width as usize {
                 let inputs = get_input_vector!();
                 let tracks_owner = parse_number!(inputs[0]);
+
+                let instability = parse_number!(inputs[1]); // region inked (destroyed) when this >= 3.
+                let inked = parse_number!(inputs[2]); // true if region is destroyed.
+
+                let part_of_active_connections = inputs[3].trim().to_string(); // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
 
                 // TODO: This assumes that tracks can't disappear. Not sure if that is true
                 if tracks_owner != -1 {
@@ -285,18 +324,17 @@ pub fn main() {
                         _ => panic!("Oops, I did it again! {}", tracks_owner),
                     };
                     let coord = Coord { x, y };
+
+                    if owner == PlayerType::Foe {
+                        enemy_tracks.push((coord, instability));
+                    }
+
                     map[coord].update_tracks(owner);
                 }
-
-                // not for this league
-                let instability = parse_number!(inputs[1]); // region inked (destroyed) when this >= 3.
-                let inked = parse_number!(inputs[2]); // true if region is destroyed.
-
-                let part_of_active_connections = inputs[3].trim().to_string(); // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
             }
         }
 
-        let mut closest_pair = (usize::MAX, None, None);
+        let mut best_placement = (usize::MAX, None);
 
         for (i, town) in towns.iter().enumerate() {
             for desired_connection in town.desired_connections.iter() {
@@ -304,9 +342,20 @@ pub fn main() {
 
                 let distance = town.coord.distance(&new_town.coord);
 
-                if distance < closest_pair.0 {
-                    closest_pair = (distance, Some(town), Some(new_town));
+                if distance < best_placement.0 {
+                    best_placement = (
+                        distance,
+                        Some(Action::AutoPlace(town.coord, new_town.coord)),
+                    );
                 }
+            }
+        }
+
+        let mut best_disruption = (i16::MIN, None);
+
+        for (coordinates, instability) in enemy_tracks.iter() {
+            if *instability > best_disruption.0 && *instability < 3 {
+                best_disruption = (*instability, Some(Action::DisruptTracks(*coordinates)))
             }
         }
 
@@ -315,9 +364,22 @@ pub fn main() {
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
 
-        // AUTOPLACE x1 y1 x2 | PLACE_TRACKS x y | DISRUPT regionId | MESSAGE text
-        let town_a = closest_pair.1.unwrap();
-        let town_b = closest_pair.2.unwrap();
-        println!("AUTOPLACE {} {}", town_a.coord, town_b.coord);
+        // AUTOPLACE x1 y1 x2 y2 | PLACE_TRACKS x y | DISRUPT regionId | MESSAGE text
+        let mut actions = vec![];
+
+        if let Some(placement_move) = best_placement.1 {
+            actions.push(placement_move);
+        }
+
+        if let Some(disruption_move) = best_disruption.1 {
+            actions.push(disruption_move);
+        }
+
+        let actions_string = actions
+            .into_iter()
+            .map(|action| action.to_string())
+            .join(";");
+
+        println!("{}", actions_string);
     }
 }
