@@ -75,12 +75,12 @@ enum PlayerType {
 
 struct Player {
     id: i16,
-    score: i16,
+    score: usize,
     player_type: PlayerType,
 }
 
 impl Player {
-    fn new(id: i16, score: i16, player_type: PlayerType) -> Self {
+    fn new(id: i16, score: usize, player_type: PlayerType) -> Self {
         Player {
             id,
             score,
@@ -116,7 +116,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-        .to_owned();
+            .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -216,7 +216,7 @@ impl Map2D {
 
         Map2D {
             map,
-            region_inkable: vec![true; max_region_id as usize],
+            region_inkable: vec![true; (max_region_id as usize) + 1],
         }
     }
 
@@ -313,12 +313,15 @@ pub fn main() {
         })
         .collect();
 
+    let max_town_id = towns.iter().map(|town| town.id.0).max().unwrap() as usize;
+
     // game loop
     loop {
-        let my_score = get_input!(i16);
-        let foe_score = get_input!(i16);
+        let my_score = get_input!(usize);
+        let foe_score = get_input!(usize);
 
         let mut inkable_enemy_tracks = vec![];
+        let mut active_connections = vec![vec![false; max_town_id + 1]; max_town_id + 1];
 
         for y in 0..height as usize {
             for x in 0..width as usize {
@@ -328,10 +331,21 @@ pub fn main() {
                 let instability = parse_number!(inputs[1]); // region inked (destroyed) when this >= 3.
                 let inked = parse_number!(inputs[2]); // true if region is destroyed.
 
-                let part_of_active_connections = inputs[3].trim().to_string(); // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
+                // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
+                let part_of_active_connections_str = inputs[3].trim();
+                if part_of_active_connections_str != "x" {
+                    let part_of_active_connections = part_of_active_connections_str
+                        .split(",")
+                        .map(|x| x.split("-").map(|x| parse_number!(x)).collect_vec())
+                        .collect_vec();
+
+                    for active_connection in part_of_active_connections {
+                        active_connections[active_connection[0] as usize][active_connection[1] as usize] = true;
+                        active_connections[active_connection[1] as usize][active_connection[0] as usize] = true;
+                    }
+                }
 
                 let coord = Coord { x, y };
-                // TODO: This assumes that tracks can't disappear. Not sure if that is true
 
                 if inked == 1 {
                     map[coord].change_type(SquareType::Inked)
@@ -358,6 +372,10 @@ pub fn main() {
         for (i, town) in towns.iter().enumerate() {
             for desired_connection in town.desired_connections.iter() {
                 let new_town = &towns[desired_connection.0 as usize];
+
+                if active_connections[town.id.0 as usize][new_town.id.0 as usize] {
+                    continue;
+                }
 
                 let distance = town.coord.distance(&new_town.coord);
 
@@ -392,6 +410,10 @@ pub fn main() {
 
         if let Some(disruption_move) = best_disruption.1 {
             actions.push(disruption_move);
+        }
+
+        if actions.is_empty() {
+            actions.push(Action::Wait);
         }
 
         let actions_string = actions
