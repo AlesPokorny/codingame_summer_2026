@@ -87,6 +87,10 @@ impl Player {
             player_type,
         }
     }
+    
+    fn update_score(&mut self, score: usize) {
+        self.score = score;
+    }
 }
 
 pub struct OutOfBoundsError;
@@ -297,8 +301,8 @@ impl PartialEq for Town {
  **/
 pub fn main() {
     let my_id = get_input!(i16);
-    let me = Player::new(my_id, 0, PlayerType::Me);
-    let foe = Player::new(my_id ^ 1, 0, PlayerType::Foe);
+    let mut me = Player::new(my_id, 0, PlayerType::Me);
+    let mut foe = Player::new(my_id ^ 1, 0, PlayerType::Foe);
 
     let width = get_input!(i16);
     let height = get_input!(i16);
@@ -319,6 +323,9 @@ pub fn main() {
     loop {
         let my_score = get_input!(usize);
         let foe_score = get_input!(usize);
+        
+        me.update_score(my_score);
+        foe.update_score(foe_score);
 
         let mut inkable_enemy_tracks = vec![];
         let mut active_connections = vec![vec![false; max_town_id + 1]; max_town_id + 1];
