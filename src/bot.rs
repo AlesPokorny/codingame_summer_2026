@@ -116,7 +116,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-        .to_owned();
+            .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -252,14 +252,17 @@ struct Town {
 impl Town {
     fn get() -> Self {
         let inputs = get_input_vector!();
-        let desired_connections = if inputs[3].len() > 1 {
+
+        let desired_connections_str = inputs[3].trim();
+
+        let desired_connections = if desired_connections_str == "x" {
+            vec![]
+        } else {
             inputs[3]
                 .trim()
                 .split(",")
                 .map(|x| TownID(parse_number!(x)))
                 .collect()
-        } else {
-            vec![]
         };
 
         Self {
