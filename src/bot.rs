@@ -276,8 +276,9 @@ pub fn main() {
                 if tracks_owner != -1 {
                     let owner = match tracks_owner {
                         2 => PlayerType::Neutral,
-                        my_id => PlayerType::Friend,
-                        _ => PlayerType::Foe,
+                        val if val == friend.id => PlayerType::Friend,
+                        val if val == foe.id => PlayerType::Foe,
+                        _ => panic!("Oops, I did it again! {}", tracks_owner),
                     };
                     let coord = Coord { x, y };
                     map[coord].update_tracks(owner);
