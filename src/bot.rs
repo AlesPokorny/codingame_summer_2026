@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 #![allow(unused_variables)]
 
-use std::fmt::Display;
+use std::fmt::{Debug, Display};
 use std::io;
 use std::ops::{Index, IndexMut};
 
@@ -72,7 +72,7 @@ impl Display for Action {
     }
 }
 
-#[derive(Eq, PartialEq)]
+#[derive(Eq, PartialEq, Clone, Copy)]
 enum PlayerType {
     Me,
     Foe,
@@ -101,6 +101,7 @@ impl Player {
 
 pub struct OutOfBoundsError;
 
+#[derive(Clone)]
 enum SquareType {
     Plains,
     River,
@@ -143,6 +144,7 @@ impl From<&String> for SquareType {
     }
 }
 
+#[derive(Clone)]
 struct Square {
     region_id: usize,
     square_type: SquareType,
@@ -207,26 +209,49 @@ impl Display for Coord {
     }
 }
 
+impl Debug for Coord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "({}-{})", self.x, self.y)
+    }
+}
+
 struct Map2D {
     map: Vec<Vec<Square>>,
     region_inkable: Vec<bool>,
+    regions: Vec<Vec<Coord>>,
 }
 
 impl Map2D {
     fn get_new(width: i16, height: i16) -> Self {
+        let mut max_region_id = 0;
+        let mut regions: Vec<Vec<Coord>> = Vec::with_capacity(40);
         let map = (0..height)
-            .map(|_| (0..width).map(|_| Square::get()).collect::<Vec<Square>>())
-            .collect::<Vec<Vec<Square>>>();
+            .map(|y| {
+                (0..width)
+                    .map(|x| {
+                        let square = Square::get();
+                        max_region_id = max_region_id.max(square.region_id);
 
-        let max_region_id = map
-            .iter()
-            .map(|row| row.iter().map(|square| square.region_id).max().unwrap())
-            .max()
-            .unwrap();
+                        match regions.get_mut(square.region_id) {
+                            Some(region) => region.push(Coord::from_i16_unsafe(x, y)),
+                            None => {
+                                let mut region_extender =
+                                    vec![vec![]; square.region_id - regions.len()];
+                                region_extender.push(vec![Coord::from_i16_unsafe(x, y)]);
+
+                                regions.append(&mut region_extender);
+                            }
+                        }
+                        square
+                    })
+                    .collect::<Vec<Square>>()
+            })
+            .collect::<Vec<Vec<Square>>>();
 
         Map2D {
             map,
             region_inkable: vec![true; (max_region_id) + 1],
+            regions,
         }
     }
 
@@ -345,7 +370,7 @@ pub fn main() {
                 let inked = parse_i16!(inputs[2]); // true if region is destroyed.
 
                 // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
-                let part_of_active_connections_str = inputs[3].trim();
+                let part_of_active_connections_str: &str = inputs[3].trim();
                 if part_of_active_connections_str != "x" {
                     let part_of_active_connections = part_of_active_connections_str
                         .split(",")
