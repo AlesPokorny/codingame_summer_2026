@@ -116,7 +116,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-            .to_owned();
+        .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -199,6 +199,7 @@ impl Display for Coord {
 
 struct Map2D {
     map: Vec<Vec<Square>>,
+    region_inkable: Vec<bool>,
 }
 
 impl Map2D {
@@ -206,12 +207,24 @@ impl Map2D {
         let map = (0..height)
             .map(|_| (0..width).map(|_| Square::get()).collect::<Vec<Square>>())
             .collect::<Vec<Vec<Square>>>();
-        Map2D { map }
+
+        let max_region_id = map
+            .iter()
+            .map(|row| row.iter().map(|square| square.region_id).max().unwrap())
+            .max()
+            .unwrap();
+
+        Map2D {
+            map,
+            region_inkable: vec![true; max_region_id as usize],
+        }
     }
 
     fn add_town_to_map(&mut self, town: &Town) {
-        let square = &mut self[town.coord];
-        square.square_type = SquareType::Town(town.clone());
+        let region_id = self[town.coord].region_id;
+
+        self[town.coord].change_type(SquareType::Town(town.clone()));
+        self.region_inkable[region_id as usize] = false;
     }
 
     fn print(&self) {
@@ -305,7 +318,7 @@ pub fn main() {
         let my_score = get_input!(i16);
         let foe_score = get_input!(i16);
 
-        let mut enemy_tracks = vec![];
+        let mut inkable_enemy_tracks = vec![];
 
         for y in 0..height as usize {
             for x in 0..width as usize {
@@ -330,8 +343,9 @@ pub fn main() {
                         _ => panic!("Oops, I did it again! {}", tracks_owner),
                     };
 
-                    if owner == PlayerType::Foe {
-                        enemy_tracks.push((coord, instability));
+                    if owner == PlayerType::Foe && map.region_inkable[map[coord].region_id as usize]
+                    {
+                        inkable_enemy_tracks.push((coord, instability));
                     }
 
                     map[coord].update_tracks(owner);
@@ -358,7 +372,7 @@ pub fn main() {
 
         let mut best_disruption = (i16::MIN, None);
 
-        for (coordinates, instability) in enemy_tracks.iter() {
+        for (coordinates, instability) in inkable_enemy_tracks.iter() {
             if *instability > best_disruption.0 && *instability < 4 {
                 best_disruption = (*instability, Some(Action::DisruptTracks(*coordinates)))
             }
