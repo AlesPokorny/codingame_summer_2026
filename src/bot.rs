@@ -34,15 +34,52 @@ macro_rules! get_input_vector {
     }};
 }
 
+enum SquareType {
+    Plains,
+    River,
+    Mountains,
+    Poi,
+}
+
+impl From<&String> for SquareType {
+    fn from(s: &String) -> Self {
+        match s.as_str() {
+            "0" => SquareType::Plains,
+            "1" => SquareType::River,
+            "2" => SquareType::Mountains,
+            "3" => SquareType::Poi,
+            _ => panic!("Invalid input, got {}", s),
+        }
+    }
+}
+
 struct Square {
-    x: i16,
-    y: i16,
+    region_id: i16,
+    kind: SquareType,
+}
+
+impl Square {
+    fn get() -> Self {
+        let square_inputs = get_input_vector!();
+        Self {
+            region_id: parse_number!(square_inputs[0]),
+            kind: SquareType::from(&square_inputs[1]),
+        }
+    }
 }
 
 struct Map2D {
     map: Vec<Vec<Square>>,
 }
 
+impl Map2D {
+    fn get_new(width: i16, height: i16) -> Self {
+        let map = (0..height)
+            .map(|_| (0..width).map(|_| Square::get()).collect::<Vec<Square>>())
+            .collect::<Vec<Vec<Square>>>();
+        Map2D { map }
+    }
+}
 
 /**
  * Connect towns with your train tracks and disrupt the opponent's.
@@ -51,13 +88,8 @@ pub fn main() {
     let my_id = get_input!(i16);
     let width = get_input!(i16);
     let height = get_input!(i16);
-    for i in 0..height as usize {
-        for j in 0..width as usize {
-            let inputs = get_input_vector!();
-            let region_id = parse_number!(inputs[0]);
-            let _type = parse_number!(inputs[1]); // 0 (PLAINS), 1 (RIVER), 2 (MOUNTAIN), 3 (POI)
-        }
-    }
+    let map = Map2D::get_new(width, height);
+
     let town_count = get_input!(i16);
     for i in 0..town_count as usize {
         let inputs = get_input_vector!();
@@ -83,7 +115,6 @@ pub fn main() {
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
-
 
         // AUTOPLACE x1 y1 x2 | PLACE_TRACKS x y | DISRUPT regionId | MESSAGE text
         println!("WAIT");
