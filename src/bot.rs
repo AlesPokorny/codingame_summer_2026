@@ -348,7 +348,7 @@ pub fn main() {
         })
         .collect();
 
-    let max_town_id = towns.iter().map(|town| town.id.0).max().unwrap();
+    let max_town_id = (town_count - 1) as usize;
 
     // game loop
     loop {
