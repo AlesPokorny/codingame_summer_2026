@@ -13,9 +13,15 @@ macro_rules! parse_type {
     };
 }
 
-macro_rules! parse_number {
+macro_rules! parse_i16 {
     ($x:expr) => {
         parse_type!($x, i16)
+    };
+}
+
+macro_rules! parse_usize {
+    ($x:expr) => {
+        parse_type!($x, usize)
     };
 }
 
@@ -87,7 +93,7 @@ impl Player {
             player_type,
         }
     }
-    
+
     fn update_score(&mut self, score: usize) {
         self.score = score;
     }
@@ -120,7 +126,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-            .to_owned();
+        .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -138,7 +144,7 @@ impl From<&String> for SquareType {
 }
 
 struct Square {
-    region_id: i16,
+    region_id: usize,
     square_type: SquareType,
 }
 
@@ -146,7 +152,7 @@ impl Square {
     fn get() -> Self {
         let square_inputs = get_input_vector!();
         Self {
-            region_id: parse_number!(square_inputs[0]),
+            region_id: parse_usize!(square_inputs[0]),
             square_type: SquareType::from(&square_inputs[1]),
         }
     }
@@ -220,7 +226,7 @@ impl Map2D {
 
         Map2D {
             map,
-            region_inkable: vec![true; (max_region_id as usize) + 1],
+            region_inkable: vec![true; (max_region_id) + 1],
         }
     }
 
@@ -228,7 +234,7 @@ impl Map2D {
         let region_id = self[town.coord].region_id;
 
         self[town.coord].change_type(SquareType::Town(town.clone()));
-        self.region_inkable[region_id as usize] = false;
+        self.region_inkable[region_id] = false;
     }
 
     fn print(&self) {
@@ -257,7 +263,7 @@ impl IndexMut<Coord> for Map2D {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct TownID(i16);
+struct TownID(usize);
 
 #[derive(Clone)]
 struct Town {
@@ -278,13 +284,13 @@ impl Town {
             inputs[3]
                 .trim()
                 .split(",")
-                .map(|x| TownID(parse_number!(x)))
+                .map(|x| TownID(parse_usize!(x)))
                 .collect()
         };
 
         Self {
-            id: TownID(parse_number!(inputs[0])),
-            coord: Coord::from_i16_unsafe(parse_number!(inputs[1]), parse_number!(inputs[2])),
+            id: TownID(parse_usize!(inputs[0])),
+            coord: Coord::from_i16_unsafe(parse_i16!(inputs[1]), parse_i16!(inputs[2])),
             desired_connections,
         }
     }
@@ -317,13 +323,13 @@ pub fn main() {
         })
         .collect();
 
-    let max_town_id = towns.iter().map(|town| town.id.0).max().unwrap() as usize;
+    let max_town_id = towns.iter().map(|town| town.id.0).max().unwrap();
 
     // game loop
     loop {
         let my_score = get_input!(usize);
         let foe_score = get_input!(usize);
-        
+
         me.update_score(my_score);
         foe.update_score(foe_score);
 
@@ -333,22 +339,22 @@ pub fn main() {
         for y in 0..height as usize {
             for x in 0..width as usize {
                 let inputs = get_input_vector!();
-                let tracks_owner = parse_number!(inputs[0]);
+                let tracks_owner = parse_i16!(inputs[0]);
 
-                let instability = parse_number!(inputs[1]); // region inked (destroyed) when this >= 3.
-                let inked = parse_number!(inputs[2]); // true if region is destroyed.
+                let instability = parse_i16!(inputs[1]); // region inked (destroyed) when this >= 3.
+                let inked = parse_i16!(inputs[2]); // true if region is destroyed.
 
                 // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
                 let part_of_active_connections_str = inputs[3].trim();
                 if part_of_active_connections_str != "x" {
                     let part_of_active_connections = part_of_active_connections_str
                         .split(",")
-                        .map(|x| x.split("-").map(|x| parse_number!(x)).collect_vec())
+                        .map(|x| x.split("-").map(|x| parse_usize!(x)).collect_vec())
                         .collect_vec();
 
                     for active_connection in part_of_active_connections {
-                        active_connections[active_connection[0] as usize][active_connection[1] as usize] = true;
-                        active_connections[active_connection[1] as usize][active_connection[0] as usize] = true;
+                        active_connections[active_connection[0]][active_connection[1]] = true;
+                        active_connections[active_connection[1]][active_connection[0]] = true;
                     }
                 }
 
@@ -364,8 +370,7 @@ pub fn main() {
                         _ => panic!("Oops, I did it again! {}", tracks_owner),
                     };
 
-                    if owner == PlayerType::Foe && map.region_inkable[map[coord].region_id as usize]
-                    {
+                    if owner == PlayerType::Foe && map.region_inkable[map[coord].region_id] {
                         inkable_enemy_tracks.push((coord, instability));
                     }
 
@@ -378,9 +383,9 @@ pub fn main() {
 
         for (i, town) in towns.iter().enumerate() {
             for desired_connection in town.desired_connections.iter() {
-                let new_town = &towns[desired_connection.0 as usize];
+                let new_town = &towns[desired_connection.0];
 
-                if active_connections[town.id.0 as usize][new_town.id.0 as usize] {
+                if active_connections[town.id.0][new_town.id.0] {
                     continue;
                 }
 
