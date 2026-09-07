@@ -356,7 +356,7 @@ pub fn main() {
         let mut best_disruption = (i16::MIN, None);
 
         for (coordinates, instability) in enemy_tracks.iter() {
-            if *instability > best_disruption.0 && *instability < 3 {
+            if *instability > best_disruption.0 && *instability < 4 {
                 best_disruption = (*instability, Some(Action::DisruptTracks(*coordinates)))
             }
         }
