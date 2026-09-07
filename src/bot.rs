@@ -101,7 +101,6 @@ enum SquareType {
     Inked,
 }
 
-// TODO: figure out if we also wanna print tracks. I'd say maybe, probably not
 impl Display for SquareType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let c = match self {
@@ -148,8 +147,8 @@ impl Square {
         }
     }
 
-    fn change_kind(&mut self, kind: SquareType) {
-        self.square_type = kind;
+    fn change_type(&mut self, square_type: SquareType) {
+        self.square_type = square_type;
     }
 
     fn update_tracks(&mut self, owner: PlayerType) {
@@ -315,15 +314,18 @@ pub fn main() {
 
                 let part_of_active_connections = inputs[3].trim().to_string(); // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
 
+                let coord = Coord { x, y };
                 // TODO: This assumes that tracks can't disappear. Not sure if that is true
-                if tracks_owner != -1 {
+
+                if inked == 1 {
+                    map[coord].change_type(SquareType::Inked)
+                } else if tracks_owner != -1 {
                     let owner = match tracks_owner {
                         2 => PlayerType::Neutral,
                         val if val == me.id => PlayerType::Me,
                         val if val == foe.id => PlayerType::Foe,
                         _ => panic!("Oops, I did it again! {}", tracks_owner),
                     };
-                    let coord = Coord { x, y };
 
                     if owner == PlayerType::Foe {
                         enemy_tracks.push((coord, instability));
