@@ -1,7 +1,10 @@
 #![allow(dead_code)]
 #![allow(unused_variables)]
 
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
 use std::fmt::{Debug, Display};
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::ops::{Index, IndexMut};
 
@@ -44,6 +47,21 @@ macro_rules! get_input_vector {
     }};
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    North,
+    East,
+    South,
+    West,
+}
+
+const DIRECTIONS: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::West,
+];
+
 enum Action {
     PlaceTracks(Coord),
     AutoPlace(Coord, Coord),
@@ -56,13 +74,13 @@ impl Display for Action {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = match self {
             Self::PlaceTracks(coordinates) => {
-                format!("PLACE_TRACKS {} {}", coordinates.x, coordinates.y)
+                format!("PLACE_TRACKS {coordinates}")
             }
             Self::AutoPlace(from, to) => {
-                format!("AUTOPLACE {} {} {} {}", from.x, from.y, to.x, to.y)
+                format!("AUTOPLACE {from} {to}")
             }
             Self::DisruptTracks(coordinates) => {
-                format!("DISRUPT {} {}", coordinates.x, coordinates.y)
+                format!("DISRUPT {coordinates}")
             }
             Self::DisruptRegion(region_id) => format!("DISRUPT {region_id}"),
             Self::Wait => "WAIT".to_owned(),
@@ -174,7 +192,7 @@ impl Display for Square {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
 struct Coord {
     x: usize,
     y: usize,
@@ -195,6 +213,55 @@ impl Coord {
         Self {
             x: x as usize,
             y: y as usize,
+        }
+    }
+
+    fn get_neighbour(
+        &self,
+        direction: &Direction,
+        max_size: (usize, usize),
+    ) -> Result<Coord, OutOfBoundsError> {
+        match direction {
+            Direction::North => {
+                if self.y > 0 {
+                    Ok(Self {
+                        x: self.x,
+                        y: self.y - 1,
+                    })
+                } else {
+                    Err(OutOfBoundsError)
+                }
+            }
+            Direction::East => {
+                if self.x + 1 < max_size.0 {
+                    Ok(Self {
+                        x: self.x + 1,
+                        y: self.y,
+                    })
+                } else {
+                    Err(OutOfBoundsError)
+                }
+            }
+            Direction::South => {
+                if self.y + 1 < max_size.1 {
+                    Ok(Self {
+                        x: self.x,
+                        y: self.y + 1,
+                    })
+                } else {
+                    Err(OutOfBoundsError)
+                }
+            }
+            Direction::West => {
+                if self.x > 0 {
+                    Ok(Self {
+                        x: self.x - 1,
+                        y: self.y,
+                    })
+                } else {
+                    Err(OutOfBoundsError)
+                }
+            }
         }
     }
 
@@ -245,12 +312,29 @@ impl Region {
     }
 }
 
+#[derive(Clone, Eq, PartialEq)]
+struct Town1D {
+    applies: Vec<bool>, // might need to i8 this
+}
+
+impl Hash for Town1D {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let integer = self
+            .applies
+            .iter()
+            .rev()
+            .fold(0, |acc, &b| acc << 1 | b as u16);
+        integer.hash(state);
+    }
+}
+
 struct Map2D {
     width: usize,
     height: usize,
     map: Vec<Vec<Square>>,
     regions: Vec<Region>,
     active_connections: Vec<Vec<bool>>,
+    tracks: Vec<(Coord, Town1D)>,
     enemy_tracks: Vec<Coord>,
     towns: Vec<Town>,
 }
@@ -285,6 +369,7 @@ impl Map2D {
             map,
             regions,
             active_connections: Vec::new(),
+            tracks: Vec::new(),
             enemy_tracks: Vec::new(),
             towns: Vec::new(),
         }
@@ -302,6 +387,7 @@ impl Map2D {
 
     fn get_turn_info(&mut self, me: &Player, foe: &Player) {
         let mut active_connections = vec![vec![false; self.towns.len()]; self.towns.len()];
+        let mut tracks = Vec::with_capacity(self.tracks.len());
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
         for y in 0..self.height {
             for x in 0..self.width {
@@ -313,6 +399,8 @@ impl Map2D {
 
                 // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
                 let part_of_active_connections_str: &str = inputs[3].trim();
+                let mut connected_towns = vec![false; self.towns.len()];
+
                 if part_of_active_connections_str != "x" {
                     let part_of_active_connections = part_of_active_connections_str
                         .split(",")
@@ -322,6 +410,9 @@ impl Map2D {
                     for active_connection in part_of_active_connections {
                         active_connections[active_connection[0]][active_connection[1]] = true;
                         active_connections[active_connection[1]][active_connection[0]] = true;
+
+                        connected_towns[active_connection[0]] = true;
+                        connected_towns[active_connection[1]] = true;
                     }
                 }
 
@@ -337,6 +428,13 @@ impl Map2D {
                         _ => panic!("Oops, I did it again! {}", tracks_owner),
                     };
 
+                    tracks.push((
+                        coord,
+                        Town1D {
+                            applies: connected_towns,
+                        },
+                    ));
+
                     if owner == PlayerType::Foe {
                         enemy_tracks.push(coord);
                     }
@@ -346,6 +444,7 @@ impl Map2D {
             }
         }
         self.active_connections = active_connections;
+        self.tracks = tracks;
         self.enemy_tracks = enemy_tracks;
     }
 
@@ -368,6 +467,127 @@ impl Map2D {
             }
             eprintln!("{}", row_s);
         }
+    }
+
+    fn get_next_rails(&self) -> Vec<Coord> {
+        // Keys are (location, vec of towns accessible from location)
+        // Value is distance to it.
+        // TODO: bitmap the towns to turn the vec[town] into u16.
+        let mut inkpoint_costs = HashMap::new();
+
+        // Key is inkpoints to get here,
+        // Value is (location, vec of towns accessible from location, vec of rails made to get here).
+        let mut priority_queue = BinaryHeap::new();
+        priority_queue.extend(self.towns.iter().map(|town| {
+            let mut accessible_towns = vec![false; self.towns.len()];
+            accessible_towns[town.id.0] = true;
+            SearchState {
+                inkpoint_cost: 0,
+                coord: town.coord,
+                accessible_towns: Town1D {
+                    applies: accessible_towns,
+                },
+                path: vec![],
+            }
+        }));
+        priority_queue.extend(
+            self.tracks
+                .iter()
+                .map(|(track, connected_towns)| SearchState {
+                    inkpoint_cost: 0,
+                    coord: *track,
+                    accessible_towns: connected_towns.clone(),
+                    path: vec![],
+                }),
+        );
+
+        while let Some(SearchState {
+            inkpoint_cost,
+            coord,
+            accessible_towns,
+            path,
+        }) = priority_queue.pop()
+        {
+            let this_square_type = self[coord].square_type.clone();
+            match this_square_type {
+                SquareType::Town(town_id) => {
+                    // If we want to be connected to it, huzzah!
+                    // TODO: implement the check for whether we want to be connected.
+                    return path;
+                }
+                SquareType::Tracks(_) => {
+                    // If we hit tracks that aren't in our current connection, it counts the same as hitting a town.
+                    return path;
+                }
+                _ => {
+                    // Keep going.
+                }
+            }
+
+            if let Some(best_cost) = inkpoint_costs.get(&(coord, accessible_towns.clone())) {
+                if *best_cost <= inkpoint_cost {
+                    continue;
+                }
+            }
+
+            inkpoint_costs.insert((coord, accessible_towns.clone()), inkpoint_cost);
+
+            for neighbour in DIRECTIONS
+                .iter()
+                .filter_map(|dir| coord.get_neighbour(dir, (self.width, self.height)).ok())
+            {
+                let neighbour_square = self[neighbour].square_type.clone();
+                let accessible_towns = accessible_towns.clone();
+
+                let new_inkpoint_cost = match neighbour_square {
+                    SquareType::Tracks(_) => inkpoint_cost,
+                    SquareType::Town(town) if accessible_towns.applies[town.id.0] => continue,
+                    SquareType::Town(town) => inkpoint_cost,
+                    SquareType::Plains => inkpoint_cost + 1,
+                    SquareType::River => inkpoint_cost + 2,
+                    SquareType::Mountains => inkpoint_cost + 3,
+                    SquareType::Poi | SquareType::Inked => continue,
+                };
+
+                let new_path = path.iter().cloned().chain(vec![coord]).collect_vec();
+
+                priority_queue.push(SearchState {
+                    inkpoint_cost: new_inkpoint_cost,
+                    coord: neighbour,
+                    accessible_towns: accessible_towns.clone(),
+                    path: new_path,
+                })
+            }
+        }
+
+        // Nothing interesting found. :(
+        vec![]
+    }
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct SearchState {
+    inkpoint_cost: usize,
+    coord: Coord,
+    accessible_towns: Town1D,
+    path: Vec<Coord>,
+}
+
+impl Ord for SearchState {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Notice that we flip the ordering on costs.
+        // In case of a tie we compare positions - this step is necessary
+        // to make implementations of `PartialEq` and `Ord` consistent.
+        // TODO: But do we _have_ to have it?
+        other.inkpoint_cost.cmp(&self.inkpoint_cost)
+        // .then_with(|| self.coord.cmp(&other.coord))
+        // .then_with(|| self.accessible_towns.cmp(&other.accessible_towns))
+    }
+}
+
+impl PartialOrd for SearchState {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
 
