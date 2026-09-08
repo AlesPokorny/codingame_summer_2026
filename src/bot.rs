@@ -245,17 +245,51 @@ impl Region {
     }
 }
 
-struct Map2D {
-    width: usize,
-    height: usize,
-    map: Vec<Vec<Square>>,
+struct Map2D<T>(Vec<Vec<T>>);
+
+impl<T> Map2D<T> {
+    fn new(map: Vec<Vec<T>>) -> Self {
+        Map2D(map)
+    }
+
+    fn width(&self) -> usize {
+        self.0[0].len()
+    }
+
+    fn height(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl<T> Index<Coord> for Map2D<T> {
+    type Output = T;
+
+    fn index(&self, index: Coord) -> &Self::Output {
+        &self.0[index.y][index.x]
+    }
+}
+
+impl<T> IndexMut<Coord> for Map2D<T> {
+    fn index_mut(&mut self, index: Coord) -> &mut Self::Output {
+        &mut self.0[index.y][index.x]
+    }
+}
+
+impl<T> FromIterator<Vec<T>> for Map2D<T> {
+    fn from_iter<I: IntoIterator<Item = Vec<T>>>(iter: I) -> Self {
+        Map2D(iter.into_iter().collect())
+    }
+}
+
+struct Game {
+    map: Map2D<Square>,
     regions: Vec<Region>,
     active_connections: Vec<Vec<bool>>,
     enemy_tracks: Vec<Coord>,
     towns: Vec<Town>,
 }
 
-impl Map2D {
+impl Game {
     fn get_new(width: i16, height: i16) -> Self {
         let mut regions: Vec<Region> = Vec::with_capacity(40);
         let map = (0..height)
@@ -277,11 +311,9 @@ impl Map2D {
                     })
                     .collect::<Vec<Square>>()
             })
-            .collect::<Vec<Vec<Square>>>();
+            .collect::<Map2D<Square>>();
 
-        Map2D {
-            width: width as usize,
-            height: height as usize,
+        Game {
             map,
             regions,
             active_connections: Vec::new(),
@@ -291,9 +323,9 @@ impl Map2D {
     }
 
     fn add_town_to_map(&mut self, town: &Town) {
-        let region_id = self[town.coord].region_id;
+        let region_id = self.map[town.coord].region_id;
 
-        self[town.coord].change_type(SquareType::Town(town.clone()));
+        self.map[town.coord].change_type(SquareType::Town(town.clone()));
 
         if let Some(region) = self.regions.get_mut(region_id) {
             region.instability = 4;
@@ -303,8 +335,8 @@ impl Map2D {
     fn get_turn_info(&mut self, me: &Player, foe: &Player) {
         let mut active_connections = vec![vec![false; self.towns.len()]; self.towns.len()];
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
-        for y in 0..self.height {
-            for x in 0..self.width {
+        for y in 0..self.map.height() {
+            for x in 0..self.map.width() {
                 let inputs = get_input_vector!();
                 let tracks_owner = parse_i16!(inputs[0]);
 
@@ -328,7 +360,7 @@ impl Map2D {
                 let coord = Coord { x, y };
 
                 if inked == 1 {
-                    self[coord].change_type(SquareType::Inked)
+                    self.map[coord].change_type(SquareType::Inked)
                 } else if tracks_owner != -1 {
                     let owner = match tracks_owner {
                         2 => PlayerType::Neutral,
@@ -341,7 +373,7 @@ impl Map2D {
                         enemy_tracks.push(coord);
                     }
 
-                    self[coord].update_tracks(owner);
+                    self.map[coord].update_tracks(owner);
                 }
             }
         }
@@ -360,28 +392,14 @@ impl Map2D {
             .collect();
     }
 
-    fn print(&self) {
-        for row in self.map.iter() {
+    fn print_map(&self) {
+        for row in self.map.0.iter() {
             let mut row_s = "".to_owned();
             for square in row {
                 row_s += square.to_string().as_str();
             }
             eprintln!("{}", row_s);
         }
-    }
-}
-
-impl Index<Coord> for Map2D {
-    type Output = Square;
-
-    fn index(&self, index: Coord) -> &Self::Output {
-        &self.map[index.y][index.x]
-    }
-}
-
-impl IndexMut<Coord> for Map2D {
-    fn index_mut(&mut self, index: Coord) -> &mut Self::Output {
-        &mut self.map[index.y][index.x]
     }
 }
 
@@ -435,7 +453,8 @@ pub fn main() {
 
     let width = get_input!(i16);
     let height = get_input!(i16);
-    let mut map = Map2D::get_new(width, height);
+    let mut game = Game::get_new(width, height);
+    game.get_towns();
 
     // game loop
     loop {
@@ -444,15 +463,15 @@ pub fn main() {
         me.update_score(my_score);
         foe.update_score(foe_score);
 
-        map.get_turn_info(&me, &foe);
+        game.get_turn_info(&me, &foe);
 
         let mut best_placement = (usize::MAX, None);
 
-        for (i, town) in map.towns.iter().enumerate() {
+        for (i, town) in game.towns.iter().enumerate() {
             for desired_connection in town.desired_connections.iter() {
-                let new_town = &map.towns[desired_connection.0];
+                let new_town = &game.towns[desired_connection.0];
 
-                if map.active_connections[town.id.0][new_town.id.0] {
+                if game.active_connections[town.id.0][new_town.id.0] {
                     continue;
                 }
 
@@ -469,8 +488,8 @@ pub fn main() {
 
         let mut best_disruption = (i16::MIN, None);
 
-        for coordinates in map.enemy_tracks.iter() {
-            let region = &map.regions[map[*coordinates].region_id];
+        for coordinates in game.enemy_tracks.iter() {
+            let region = &game.regions[game.map[*coordinates].region_id];
             if region.is_inkable() && region.instability > best_disruption.0 {
                 best_disruption = (
                     region.instability,
@@ -479,7 +498,7 @@ pub fn main() {
             }
         }
 
-        map.print();
+        game.print_map();
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
