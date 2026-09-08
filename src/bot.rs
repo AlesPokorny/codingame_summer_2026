@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 #![allow(unused_variables)]
 
-use std::fmt::Display;
+use std::fmt::{Debug, Display};
 use std::io;
 use std::ops::{Index, IndexMut};
 
@@ -72,7 +72,7 @@ impl Display for Action {
     }
 }
 
-#[derive(Eq, PartialEq)]
+#[derive(Eq, PartialEq, Clone, Copy)]
 enum PlayerType {
     Me,
     Foe,
@@ -101,6 +101,7 @@ impl Player {
 
 pub struct OutOfBoundsError;
 
+#[derive(Clone)]
 enum SquareType {
     Plains,
     River,
@@ -143,6 +144,7 @@ impl From<&String> for SquareType {
     }
 }
 
+#[derive(Clone)]
 struct Square {
     region_id: usize,
     square_type: SquareType,
@@ -207,26 +209,84 @@ impl Display for Coord {
     }
 }
 
+impl Debug for Coord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "({}-{})", self.x, self.y)
+    }
+}
+
+#[derive(Clone)]
+struct Region {
+    coords: Vec<Coord>,
+    instability: i16,
+}
+
+impl Region {
+    fn empty() -> Self {
+        Region {
+            coords: Vec::new(),
+            instability: 0,
+        }
+    }
+
+    fn new(coord: Coord) -> Self {
+        Region {
+            coords: vec![coord],
+            instability: 0,
+        }
+    }
+
+    fn add_coord(&mut self, coord: Coord) {
+        self.coords.push(coord);
+    }
+
+    fn is_inkable(&self) -> bool {
+        self.instability < 4
+    }
+}
+
 struct Map2D {
+    width: usize,
+    height: usize,
     map: Vec<Vec<Square>>,
-    region_inkable: Vec<bool>,
+    regions: Vec<Region>,
+    active_connections: Vec<Vec<bool>>,
+    enemy_tracks: Vec<Coord>,
+    towns: Vec<Town>,
 }
 
 impl Map2D {
     fn get_new(width: i16, height: i16) -> Self {
+        let mut regions: Vec<Region> = Vec::with_capacity(40);
         let map = (0..height)
-            .map(|_| (0..width).map(|_| Square::get()).collect::<Vec<Square>>())
+            .map(|y| {
+                (0..width)
+                    .map(|x| {
+                        let square = Square::get();
+                        match regions.get_mut(square.region_id) {
+                            Some(region) => region.add_coord(Coord::from_i16_unsafe(x, y)),
+                            None => {
+                                let mut region_extender =
+                                    vec![Region::empty(); square.region_id - regions.len()];
+                                region_extender.push(Region::new(Coord::from_i16_unsafe(x, y)));
+
+                                regions.append(&mut region_extender);
+                            }
+                        }
+                        square
+                    })
+                    .collect::<Vec<Square>>()
+            })
             .collect::<Vec<Vec<Square>>>();
 
-        let max_region_id = map
-            .iter()
-            .map(|row| row.iter().map(|square| square.region_id).max().unwrap())
-            .max()
-            .unwrap();
-
         Map2D {
+            width: width as usize,
+            height: height as usize,
             map,
-            region_inkable: vec![true; (max_region_id) + 1],
+            regions,
+            active_connections: Vec::new(),
+            enemy_tracks: Vec::new(),
+            towns: Vec::new(),
         }
     }
 
@@ -234,7 +294,70 @@ impl Map2D {
         let region_id = self[town.coord].region_id;
 
         self[town.coord].change_type(SquareType::Town(town.clone()));
-        self.region_inkable[region_id] = false;
+
+        if let Some(region) = self.regions.get_mut(region_id) {
+            region.instability = 4;
+        }
+    }
+
+    fn get_turn_info(&mut self, me: &Player, foe: &Player) {
+        let mut active_connections = vec![vec![false; self.towns.len()]; self.towns.len()];
+        let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let inputs = get_input_vector!();
+                let tracks_owner = parse_i16!(inputs[0]);
+
+                let instability = parse_i16!(inputs[1]); // region inked (destroyed) when this >= 3.
+                let inked = parse_i16!(inputs[2]); // true if region is destroyed.
+
+                // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
+                let part_of_active_connections_str: &str = inputs[3].trim();
+                if part_of_active_connections_str != "x" {
+                    let part_of_active_connections = part_of_active_connections_str
+                        .split(",")
+                        .map(|x| x.split("-").map(|x| parse_usize!(x)).collect_vec())
+                        .collect_vec();
+
+                    for active_connection in part_of_active_connections {
+                        active_connections[active_connection[0]][active_connection[1]] = true;
+                        active_connections[active_connection[1]][active_connection[0]] = true;
+                    }
+                }
+
+                let coord = Coord { x, y };
+
+                if inked == 1 {
+                    self[coord].change_type(SquareType::Inked)
+                } else if tracks_owner != -1 {
+                    let owner = match tracks_owner {
+                        2 => PlayerType::Neutral,
+                        val if val == me.id => PlayerType::Me,
+                        val if val == foe.id => PlayerType::Foe,
+                        _ => panic!("Oops, I did it again! {}", tracks_owner),
+                    };
+
+                    if owner == PlayerType::Foe {
+                        enemy_tracks.push(coord);
+                    }
+
+                    self[coord].update_tracks(owner);
+                }
+            }
+        }
+        self.active_connections = active_connections;
+        self.enemy_tracks = enemy_tracks;
+    }
+
+    fn get_towns(&mut self) {
+        let town_count = get_input!(i16);
+        self.towns = (0..town_count)
+            .map(|_| {
+                let town = Town::get();
+                self.add_town_to_map(&town);
+                town
+            })
+            .collect();
     }
 
     fn print(&self) {
@@ -314,78 +437,22 @@ pub fn main() {
     let height = get_input!(i16);
     let mut map = Map2D::get_new(width, height);
 
-    let town_count = get_input!(i16);
-    let towns: Vec<Town> = (0..town_count)
-        .map(|_| {
-            let town = Town::get();
-            map.add_town_to_map(&town);
-            town
-        })
-        .collect();
-
-    let max_town_id = towns.iter().map(|town| town.id.0).max().unwrap();
-
     // game loop
     loop {
         let my_score = get_input!(usize);
         let foe_score = get_input!(usize);
-
         me.update_score(my_score);
         foe.update_score(foe_score);
 
-        let mut inkable_enemy_tracks = vec![];
-        let mut active_connections = vec![vec![false; max_town_id + 1]; max_town_id + 1];
-
-        for y in 0..height as usize {
-            for x in 0..width as usize {
-                let inputs = get_input_vector!();
-                let tracks_owner = parse_i16!(inputs[0]);
-
-                let instability = parse_i16!(inputs[1]); // region inked (destroyed) when this >= 3.
-                let inked = parse_i16!(inputs[2]); // true if region is destroyed.
-
-                // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
-                let part_of_active_connections_str = inputs[3].trim();
-                if part_of_active_connections_str != "x" {
-                    let part_of_active_connections = part_of_active_connections_str
-                        .split(",")
-                        .map(|x| x.split("-").map(|x| parse_usize!(x)).collect_vec())
-                        .collect_vec();
-
-                    for active_connection in part_of_active_connections {
-                        active_connections[active_connection[0]][active_connection[1]] = true;
-                        active_connections[active_connection[1]][active_connection[0]] = true;
-                    }
-                }
-
-                let coord = Coord { x, y };
-
-                if inked == 1 {
-                    map[coord].change_type(SquareType::Inked)
-                } else if tracks_owner != -1 {
-                    let owner = match tracks_owner {
-                        2 => PlayerType::Neutral,
-                        val if val == me.id => PlayerType::Me,
-                        val if val == foe.id => PlayerType::Foe,
-                        _ => panic!("Oops, I did it again! {}", tracks_owner),
-                    };
-
-                    if owner == PlayerType::Foe && map.region_inkable[map[coord].region_id] {
-                        inkable_enemy_tracks.push((coord, instability));
-                    }
-
-                    map[coord].update_tracks(owner);
-                }
-            }
-        }
+        map.get_turn_info(&me, &foe);
 
         let mut best_placement = (usize::MAX, None);
 
-        for (i, town) in towns.iter().enumerate() {
+        for (i, town) in map.towns.iter().enumerate() {
             for desired_connection in town.desired_connections.iter() {
-                let new_town = &towns[desired_connection.0];
+                let new_town = &map.towns[desired_connection.0];
 
-                if active_connections[town.id.0][new_town.id.0] {
+                if map.active_connections[town.id.0][new_town.id.0] {
                     continue;
                 }
 
@@ -402,9 +469,13 @@ pub fn main() {
 
         let mut best_disruption = (i16::MIN, None);
 
-        for (coordinates, instability) in inkable_enemy_tracks.iter() {
-            if *instability > best_disruption.0 && *instability < 4 {
-                best_disruption = (*instability, Some(Action::DisruptTracks(*coordinates)))
+        for coordinates in map.enemy_tracks.iter() {
+            let region = &map.regions[map[*coordinates].region_id];
+            if region.is_inkable() && region.instability > best_disruption.0 {
+                best_disruption = (
+                    region.instability,
+                    Some(Action::DisruptTracks(*coordinates)),
+                )
             }
         }
 
