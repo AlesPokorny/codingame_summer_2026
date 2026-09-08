@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 #![allow(unused_variables)]
 
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::fmt::{Debug, Display};
 use std::io;
 use std::ops::{Index, IndexMut};
@@ -166,6 +168,28 @@ impl Square {
     fn update_tracks(&mut self, owner: PlayerType) {
         self.square_type = SquareType::Tracks(owner);
     }
+
+    fn track_cost(&self) -> u16 {
+        match self.square_type {
+            SquareType::Tracks(_) => 0,
+            SquareType::Plains => 1,
+            SquareType::River => 2,
+            SquareType::Mountains => 3,
+            SquareType::Poi => 3,
+            _ => u16::MAX,
+        }
+    }
+
+    fn is_buildable_or_reusable(&self) -> bool {
+        matches!(
+            self.square_type,
+            SquareType::Plains
+                | SquareType::River
+                | SquareType::Mountains
+                | SquareType::Poi
+                | SquareType::Tracks(_)
+        )
+    }
 }
 
 impl Display for Square {
@@ -174,18 +198,28 @@ impl Display for Square {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
 struct Coord {
     x: usize,
     y: usize,
 }
 
 impl Coord {
-    fn from_i16(x: i16, y: i16, max_x: i16, max_y: i16) -> Result<Self, OutOfBoundsError> {
-        if (0..max_x).contains(&x) & (0..max_y).contains(&y) {
+    fn new(x: usize, y: usize) -> Self {
+        Self { x, y }
+    }
+
+    fn from_numeric<T>(x: T, y: T, max_x: T, max_y: T) -> Result<Self, OutOfBoundsError>
+    where
+        T: PartialOrd + TryInto<usize> + From<u8>,
+    {
+        if (T::from(0)..max_x).contains(&x)
+            && (T::from(0)..max_y).contains(&y)
+            && let (Ok(x_usize), Ok(y_usize)) = (x.try_into(), y.try_into())
+        {
             return Ok(Self {
-                x: x as usize,
-                y: y as usize,
+                x: x_usize,
+                y: y_usize,
             });
         }
         Err(OutOfBoundsError)
@@ -245,6 +279,7 @@ impl Region {
     }
 }
 
+#[derive(Clone)]
 struct Map2D<T>(Vec<Vec<T>>);
 
 impl<T> Map2D<T> {
@@ -258,6 +293,32 @@ impl<T> Map2D<T> {
 
     fn height(&self) -> usize {
         self.0.len()
+    }
+
+    fn get_neighboring_coordinates(&self, coordinate: Coord) -> Vec<Coord> {
+        let mut result: Vec<Coord> = Vec::with_capacity(4);
+
+        let x = coordinate.x as i16;
+        let y = coordinate.y as i16;
+
+        for (dx, dy) in [(-1, 0), (0, 1), (1, 0), (0, -1)] {
+            let new_x = x + dx;
+            let new_y = y + dy;
+
+            if let Ok(neighboring_coord) =
+                Coord::from_numeric(new_x, new_y, self.width() as i16, self.height() as i16)
+            {
+                result.push(neighboring_coord);
+            }
+        }
+        result
+    }
+
+    fn get_neighboring_coordinates_and_values(&self, coordinate: Coord) -> Vec<(Coord, &T)> {
+        self.get_neighboring_coordinates(coordinate)
+            .into_iter()
+            .map(|coord| (coord, &self[coord]))
+            .collect()
     }
 }
 
@@ -443,6 +504,155 @@ impl PartialEq for Town {
     }
 }
 
+#[derive(PartialEq, Eq, Clone, Copy)]
+struct AStarState {
+    h_score: u16,
+    g_score: u16,
+    node_weight: u16,
+    node: Coord,
+    prev_node: Option<Coord>,
+}
+
+impl AStarState {
+    fn new(
+        h_score: u16,
+        g_score: u16,
+        node_weight: u16,
+        node: Coord,
+        prev_node: Option<Coord>,
+    ) -> Self {
+        Self {
+            h_score,
+            g_score,
+            node_weight,
+            node,
+            prev_node,
+        }
+    }
+
+    fn f_score(&self) -> u16 {
+        self.h_score + self.g_score
+    }
+}
+
+// reversed for binaryheap
+impl Ord for AStarState {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.f_score().cmp(&self.f_score())
+    }
+}
+
+impl PartialOrd for AStarState {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+struct AStar {
+    // None means it is not buildable (town, track, inked, fairies ate it, ...)
+    map: Map2D<Option<AStarState>>,
+}
+
+impl AStar {
+    fn new(map: &Map2D<Square>) -> Self {
+        let a_star_map = map
+            .0
+            .iter()
+            .enumerate()
+            .map(|(y, row)| {
+                row.iter()
+                    .enumerate()
+                    .map(|(x, square)| {
+                        if square.is_buildable_or_reusable() {
+                            Some(AStarState::new(
+                                u16::MAX,
+                                u16::MAX,
+                                square.track_cost(),
+                                Coord::new(x, y),
+                                None,
+                            ))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+
+        Self { map: a_star_map }
+    }
+
+    fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
+        let mut open_set = BinaryHeap::new();
+        let mut map = self.map.clone();
+        let start_state = AStarState::new(self.heuristic(&start, &goal), 0, 0, start, None);
+        map[start] = Some(start_state);
+        map[goal] = Some(AStarState::new(0, u16::MAX, 0, goal, None));
+
+        open_set.push(start_state);
+
+        while let Some(current_state) = open_set.pop() {
+            if current_state.node == goal {
+                return Some((
+                    current_state.g_score,
+                    self.reconstruct_path(&map, current_state.node),
+                ));
+            }
+
+            // The borrow checker will be the death of me
+            // This wouldnt be such an issue if the values werent references but then we would have to clone everything in the method of Map2D
+            let neighbors = map
+                .get_neighboring_coordinates_and_values(current_state.node)
+                .into_iter()
+                .filter_map(|(c, state)| state.as_ref().map(|s| (c, *s)))
+                .collect::<Vec<(Coord, AStarState)>>();
+
+            for (neighbor_coordinate, mut neighbor_state) in neighbors.into_iter() {
+                let tentative_g_score = current_state.g_score + neighbor_state.node_weight;
+
+                if tentative_g_score < neighbor_state.g_score {
+                    neighbor_state.h_score = self.heuristic(&neighbor_coordinate, &goal);
+                    neighbor_state.g_score = tentative_g_score;
+                    neighbor_state.prev_node = Some(current_state.node);
+
+                    open_set.push(neighbor_state);
+                    map[neighbor_coordinate] = Some(neighbor_state);
+                }
+            }
+        }
+
+        None
+    }
+
+    fn heuristic(&self, start: &Coord, goal: &Coord) -> u16 {
+        (start.x.abs_diff(goal.x) + start.y.abs_diff(goal.y)) as u16
+    }
+
+    fn reconstruct_path(
+        &self,
+        came_from: &Map2D<Option<AStarState>>,
+        mut current: Coord,
+    ) -> Vec<Coord> {
+        let mut path = vec![current];
+
+        loop {
+            match came_from[current] {
+                Some(prev_state) => {
+                    if let Some(prev_node) = prev_state.prev_node {
+                        path.push(prev_node);
+                        current = prev_node;
+                    } else {
+                        break;
+                    }
+                }
+                None => panic!("Well, that shouldn't happen"),
+            }
+        }
+        path.reverse();
+        path
+    }
+}
+
 /**
  * Connect towns with your train tracks and disrupt the opponent's.
  **/
@@ -465,7 +675,9 @@ pub fn main() {
 
         game.get_turn_info(&me, &foe);
 
-        let mut best_placement = (usize::MAX, None);
+        let mut best_placement = (u16::MAX, None);
+
+        let a_star = AStar::new(&game.map);
 
         for (i, town) in game.towns.iter().enumerate() {
             for desired_connection in town.desired_connections.iter() {
@@ -475,9 +687,9 @@ pub fn main() {
                     continue;
                 }
 
-                let distance = town.coord.distance(&new_town.coord);
-
-                if distance < best_placement.0 {
+                if let Some((distance, _)) = a_star.do_it(town.coord, new_town.coord)
+                    && distance < best_placement.0
+                {
                     best_placement = (
                         distance,
                         Some(Action::AutoPlace(town.coord, new_town.coord)),
