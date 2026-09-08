@@ -6,6 +6,7 @@ use std::collections::BinaryHeap;
 use std::fmt::{Debug, Display};
 use std::io;
 use std::ops::{Index, IndexMut};
+use std::time::Instant;
 
 use itertools::Itertools;
 
@@ -668,6 +669,7 @@ pub fn main() {
 
     // game loop
     loop {
+        let turn_start = Instant::now();
         let my_score = get_input!(usize);
         let foe_score = get_input!(usize);
         me.update_score(my_score);
@@ -735,6 +737,7 @@ pub fn main() {
             .map(|action| action.to_string())
             .join(";");
 
+        eprintln!("Turn took {} ms", turn_start.elapsed().as_millis());
         println!("{}", actions_string);
     }
 }
