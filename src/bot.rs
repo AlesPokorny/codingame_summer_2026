@@ -145,7 +145,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-        .to_owned();
+            .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -312,7 +312,7 @@ impl Region {
     }
 }
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct Town1D {
     applies: Vec<bool>, // might need to i8 this
 }
@@ -428,6 +428,8 @@ impl Map2D {
                         _ => panic!("Oops, I did it again! {}", tracks_owner),
                     };
 
+                    eprintln!("Tracks {coord:?} Conntected to tracks {:?}", connected_towns);
+
                     tracks.push((
                         coord,
                         Town1D {
@@ -478,9 +480,10 @@ impl Map2D {
         // Key is inkpoints to get here,
         // Value is (location, vec of towns accessible from location, vec of rails made to get here).
         let mut priority_queue = BinaryHeap::new();
+
         priority_queue.extend(self.towns.iter().map(|town| {
-            let mut accessible_towns = vec![false; self.towns.len()];
-            accessible_towns[town.id.0] = true;
+            // TODO: check if there's a city already connected to this city.
+            let accessible_towns = self.active_connections[town.id.0].clone();
             SearchState {
                 inkpoint_cost: 0,
                 coord: town.coord,
@@ -490,6 +493,7 @@ impl Map2D {
                 path: vec![],
             }
         }));
+
         priority_queue.extend(
             self.tracks
                 .iter()
@@ -502,22 +506,45 @@ impl Map2D {
         );
 
         while let Some(SearchState {
-            inkpoint_cost,
-            coord,
-            accessible_towns,
-            path,
-        }) = priority_queue.pop()
-        {
+                           inkpoint_cost,
+                           coord,
+                           accessible_towns,
+                           path,
+                       }) = priority_queue.pop() {
+            if inkpoint_cost >= 3 {
+                eprintln!("Cost {inkpoint_cost}, This {coord:?}, path {path:?}");
+            }
+
             let this_square_type = self[coord].square_type.clone();
             match this_square_type {
-                SquareType::Town(town_id) => {
+                SquareType::Town(town) => {
                     // If we want to be connected to it, huzzah!
-                    // TODO: implement the check for whether we want to be connected.
-                    return path;
+                    let desired_connections = town.desired_connections.iter().map(|id| id.0).collect_vec();
+
+                    if inkpoint_cost >= 3 {
+                        eprintln!("Found town {}, desired connections {desired_connections:?}", town.id.0);
+                    }
+
+                    for (accessible_town_id, is_accessible) in
+                        accessible_towns.applies.iter().enumerate()
+                    {
+                        if !is_accessible {
+                            continue;
+                        }
+
+                        if !desired_connections.contains(&accessible_town_id) {
+                            continue;
+                        }
+
+                        eprintln!("Got to town {} with path {path:?}", town.id.0);
+                        return path;
+                    }
                 }
-                SquareType::Tracks(_) => {
+                SquareType::Tracks(track) => {
                     // If we hit tracks that aren't in our current connection, it counts the same as hitting a town.
-                    return path;
+                    // TODO: implement this.
+                    eprintln!("Hit tracks, skipping.");
+                    continue;
                 }
                 _ => {
                     // Keep going.
@@ -548,6 +575,10 @@ impl Map2D {
                     SquareType::Mountains => inkpoint_cost + 3,
                     SquareType::Poi | SquareType::Inked => continue,
                 };
+
+                if path.contains(&neighbour) {
+                    continue;
+                }
 
                 let new_path = path.iter().cloned().chain(vec![coord]).collect_vec();
 
@@ -656,6 +687,7 @@ pub fn main() {
     let width = get_input!(i16);
     let height = get_input!(i16);
     let mut map = Map2D::get_new(width, height);
+    map.get_towns();
 
     // game loop
     loop {
@@ -699,13 +731,17 @@ pub fn main() {
             }
         }
 
-        map.print();
+        // map.print();
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
 
         // AUTOPLACE x1 y1 x2 y2 | PLACE_TRACKS x y | DISRUPT regionId | MESSAGE text
         let mut actions = vec![];
+
+        let best_path = map.get_next_rails();
+
+        eprintln!("BEST PATH: {:?}", best_path);
 
         if let Some(placement_move) = best_placement.1 {
             actions.push(placement_move);
