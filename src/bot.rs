@@ -2,8 +2,9 @@
 #![allow(unused_variables)]
 
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashSet};
 use std::fmt::{Debug, Display};
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::ops::{Index, IndexMut};
 use std::time::Instant;
@@ -59,13 +60,13 @@ impl Display for Action {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = match self {
             Self::PlaceTracks(coordinates) => {
-                format!("PLACE_TRACKS {} {}", coordinates.x, coordinates.y)
+                format!("PLACE_TRACKS {}", coordinates)
             }
             Self::AutoPlace(from, to) => {
-                format!("AUTOPLACE {} {} {} {}", from.x, from.y, to.x, to.y)
+                format!("AUTOPLACE {} {}", from, to)
             }
             Self::DisruptTracks(coordinates) => {
-                format!("DISRUPT {} {}", coordinates.x, coordinates.y)
+                format!("DISRUPT {}", coordinates)
             }
             Self::DisruptRegion(region_id) => format!("DISRUPT {region_id}"),
             Self::Wait => "WAIT".to_owned(),
@@ -343,10 +344,62 @@ impl<T> FromIterator<Vec<T>> for Map2D<T> {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Town1D<T>(Vec<T>);
+
+impl<T> Town1D<T> {
+    fn new(town_vector: Vec<T>) -> Self {
+        Town1D(town_vector)
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+// TODO: maybe switch to indexing by TownID.
+impl<T> Index<usize> for Town1D<T> {
+    type Output = T;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl<T> IndexMut<usize> for Town1D<T> {
+    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
+        &mut self.0[index]
+    }
+}
+
+impl Hash for Town1D<bool> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.into_u16().hash(state);
+    }
+}
+
+impl Town1D<bool> {
+    fn into_u16(&self) -> u16 {
+        self
+            .0
+            .iter()
+            .rev()
+            .fold(0, |acc, &b| acc << 1 | b as u16)
+    }
+    
+    fn join_with_other(&self, other: Town1D<bool>) -> Town1D<bool> {
+        Self::new(
+            self.0.iter().zip(other.0.iter()).map(|(this_b, other_b)| *this_b || *other_b ).collect_vec()
+        )
+    }
+}
+
+
 struct Game {
     map: Map2D<Square>,
     regions: Vec<Region>,
-    active_connections: Vec<Vec<bool>>,
+    active_connections: Town1D<Town1D<bool>>,
+    tracks: Vec<(Coord, Town1D<bool>)>,
     enemy_tracks: Vec<Coord>,
     towns: Vec<Town>,
 }
@@ -378,9 +431,10 @@ impl Game {
         Game {
             map,
             regions,
-            active_connections: Vec::new(),
+            active_connections: Town1D::new(vec![]),
+            tracks: Vec::new(),
             enemy_tracks: Vec::new(),
-            towns: Vec::new(),
+            towns: vec![],
         }
     }
 
@@ -395,7 +449,8 @@ impl Game {
     }
 
     fn get_turn_info(&mut self, me: &Player, foe: &Player) {
-        let mut active_connections = vec![vec![false; self.towns.len()]; self.towns.len()];
+        let mut active_connections = Town1D::new(vec![Town1D::new(vec![false; self.towns.len()]); self.towns.len()]);
+        let mut tracks = Vec::with_capacity(self.tracks.len());
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
         for y in 0..self.map.height() {
             for x in 0..self.map.width() {
@@ -407,6 +462,8 @@ impl Game {
 
                 // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
                 let part_of_active_connections_str: &str = inputs[3].trim();
+                let mut connected_towns = vec![false; self.towns.len()];
+                
                 if part_of_active_connections_str != "x" {
                     let part_of_active_connections = part_of_active_connections_str
                         .split(",")
@@ -416,6 +473,9 @@ impl Game {
                     for active_connection in part_of_active_connections {
                         active_connections[active_connection[0]][active_connection[1]] = true;
                         active_connections[active_connection[1]][active_connection[0]] = true;
+
+                        connected_towns[active_connection[0]] = true;
+                        connected_towns[active_connection[1]] = true;
                     }
                 }
 
@@ -431,6 +491,11 @@ impl Game {
                         _ => panic!("Oops, I did it again! {}", tracks_owner),
                     };
 
+                    tracks.push((
+                        coord,
+                        Town1D::new(connected_towns),
+                    ));
+
                     if owner == PlayerType::Foe {
                         enemy_tracks.push(coord);
                     }
@@ -440,18 +505,19 @@ impl Game {
             }
         }
         self.active_connections = active_connections;
+        self.tracks = tracks;
         self.enemy_tracks = enemy_tracks;
     }
 
     fn get_towns(&mut self) {
         let town_count = get_input!(i16);
         self.towns = (0..town_count)
-            .map(|_| {
-                let town = Town::get();
-                self.add_town_to_map(&town);
-                town
-            })
-            .collect();
+                .map(|_| {
+                    let town = Town::get();
+                    self.add_town_to_map(&town);
+                    town
+                })
+                .collect();
     }
 
     fn calculate_best_track_placement(&self) -> Option<Action> {
@@ -505,6 +571,40 @@ impl Game {
             }
             eprintln!("{}", row_s);
         }
+    }
+    
+    fn get_subnetworks(&self) -> Vec<(Town1D<bool>, Town1D<bool>, Vec<Coord>)> {
+        let network_towns = self
+            .tracks
+            .iter()
+            .map(|(track_coord, connected_towns)| connected_towns)
+            .collect::<HashSet<_>>();
+        
+        let mut result = vec![]; // Per town, what's the connected towns, the desired towns, the list of coordinates.
+        
+        for town in self.towns.iter() {
+            let mut connected = Town1D::new(vec![false; self.towns.len()]);
+            connected[town.id.0] = true;
+            
+            let mut desired = Town1D::new(vec![false; self.towns.len()]);
+            for desired_id in town.desired_connections.iter() {
+                desired[desired_id.0] = true;
+            }
+            
+            result[town.id.0] = (
+                connected,
+                desired,
+                vec![town.coord],
+            )
+        }
+        
+        for (track_coord, connected_towns) in self.tracks.iter() {
+            for (town_id, town_is_connected) in connected_towns.0.iter().enumerate() {
+                
+            }
+        }
+        
+        result
     }
 }
 
