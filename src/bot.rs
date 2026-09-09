@@ -88,6 +88,16 @@ enum PlayerType {
     Neutral,
 }
 
+impl PlayerType {
+    fn as_points(&self) -> i16 {
+        match self {
+            Self::Foe => -1,
+            Self::Neutral => 0,
+            Self::Me => 1,
+        }
+    }
+}
+
 struct Player {
     id: i16,
     score: usize,
@@ -178,7 +188,7 @@ impl Square {
 
     fn track_cost(&self) -> u16 {
         match self.square_type {
-            SquareType::Tracks(_) => 0,
+            SquareType::Tracks(_) | SquareType::Town(_) => 0,
             SquareType::Plains => 1,
             SquareType::River => 2,
             SquareType::Mountains => 3,
@@ -360,17 +370,23 @@ struct Path {
     from: TownID,
     to: TownID,
     ink_cost: u16,
-    is_active: bool,
+    active_points: Option<i16>,
     path: Vec<Coord>,
 }
 
 impl Path {
-    fn new(from: TownID, to: TownID, ink_cost: u16, is_active: bool, path: Vec<Coord>) -> Self {
+    fn new(
+        from: TownID,
+        to: TownID,
+        ink_cost: u16,
+        active_points: Option<i16>,
+        path: Vec<Coord>,
+    ) -> Self {
         Self {
             from,
             to,
             ink_cost,
-            is_active,
+            active_points,
             path,
         }
     }
@@ -379,7 +395,7 @@ impl Path {
 struct Game {
     map: Map2D<Square>,
     regions: Vec<Region>,
-    active_connections: Vec<Vec<bool>>,
+    active_connections: Vec<Vec<Option<i16>>>,
     enemy_tracks: Vec<Coord>,
     towns: Vec<Town>,
 }
@@ -428,7 +444,7 @@ impl Game {
     }
 
     fn get_turn_info(&mut self, me: &Player, foe: &Player) {
-        let mut active_connections = vec![vec![false; self.towns.len()]; self.towns.len()];
+        let mut active_connections = vec![vec![None; self.towns.len()]; self.towns.len()];
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
         for y in 0..self.map.height() {
             for x in 0..self.map.width() {
@@ -437,6 +453,31 @@ impl Game {
 
                 let instability = parse_i16!(inputs[1]); // region inked (destroyed) when this >= 3.
                 let inked = parse_i16!(inputs[2]); // true if region is destroyed.
+
+                let coord = Coord { x, y };
+                if inked == 1 {
+                    self.map[coord].change_type(SquareType::Inked);
+                    continue;
+                }
+
+                if tracks_owner == -1 {
+                    continue;
+                }
+
+                let owner = match tracks_owner {
+                    2 => PlayerType::Neutral,
+                    val if val == me.id => PlayerType::Me,
+                    val if val == foe.id => PlayerType::Foe,
+                    _ => panic!("Oops, I did it again! {}", tracks_owner),
+                };
+
+                if owner == PlayerType::Foe {
+                    enemy_tracks.push(coord);
+                }
+
+                self.map[coord].update_tracks(owner);
+
+                let points_for_owner = owner.as_points();
 
                 // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
                 let part_of_active_connections_str: &str = inputs[3].trim();
@@ -447,28 +488,20 @@ impl Game {
                         .collect_vec();
 
                     for active_connection in part_of_active_connections {
-                        active_connections[active_connection[0]][active_connection[1]] = true;
-                        active_connections[active_connection[1]][active_connection[0]] = true;
+                        let conn: &mut Option<i16> =
+                            &mut active_connections[active_connection[0]][active_connection[1]];
+                        *conn = match conn {
+                            Some(points) => Some(*points + points_for_owner),
+                            None => Some(points_for_owner),
+                        };
+
+                        let conn: &mut Option<i16> =
+                            &mut active_connections[active_connection[1]][active_connection[0]];
+                        *conn = match conn {
+                            Some(points) => Some(*points + points_for_owner),
+                            None => Some(points_for_owner),
+                        };
                     }
-                }
-
-                let coord = Coord { x, y };
-
-                if inked == 1 {
-                    self.map[coord].change_type(SquareType::Inked)
-                } else if tracks_owner != -1 {
-                    let owner = match tracks_owner {
-                        2 => PlayerType::Neutral,
-                        val if val == me.id => PlayerType::Me,
-                        val if val == foe.id => PlayerType::Foe,
-                        _ => panic!("Oops, I did it again! {}", tracks_owner),
-                    };
-
-                    if owner == PlayerType::Foe {
-                        enemy_tracks.push(coord);
-                    }
-
-                    self.map[coord].update_tracks(owner);
                 }
             }
         }
@@ -513,14 +546,18 @@ impl Game {
             for desired_connection in town.desired_connections.iter() {
                 let new_town = &self.towns[desired_connection.0];
 
-                if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
-                    paths.push(Path::new(
-                        town.id,
-                        new_town.id,
-                        distance,
-                        self.active_connections[town.id.0][new_town.id.0],
-                        path,
-                    ))
+                let connection = self.active_connections[town.id.0][new_town.id.0];
+
+                if connection.is_none() || connection.unwrap().is_negative() {
+                    if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
+                        paths.push(Path::new(
+                            town.id,
+                            new_town.id,
+                            distance,
+                            self.active_connections[town.id.0][new_town.id.0],
+                            path,
+                        ))
+                    }
                 }
             }
         }
@@ -530,7 +567,7 @@ impl Game {
     fn choose_best_track_placement_paths(&self, paths: &[Path]) -> Vec<Vec<Coord>> {
         paths
             .iter()
-            .filter(|path| !path.is_active)
+            .filter(|path| path.active_points.is_none())
             .sorted_by_key(|path| {
                 -(calculate_path_points(&path.path, &self.map) - path.ink_cost as i16)
             })
