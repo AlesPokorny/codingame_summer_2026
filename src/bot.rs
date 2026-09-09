@@ -570,8 +570,7 @@ impl Game {
             .iter()
             .filter(|path| path.active_points.is_none())
             .sorted_by_key(|path| {
-                // -(calculate_path_points(&path.path, &self.map) - path.ink_cost as i16)
-                path.path.len()
+                (path.path.len(), path.ink_cost, -calculate_path_points(&path.path, &self.map))
             })
             .map(|path| path.path.clone())
             .collect_vec()
