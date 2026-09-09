@@ -55,6 +55,12 @@ enum Action {
     Wait,
 }
 
+impl Action {
+    fn placements_from_coordinate_vec(coordinates: Vec<Coord>) -> Vec<Self> {
+        coordinates.into_iter().map(Self::PlaceTracks).collect_vec()
+    }
+}
+
 impl Display for Action {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = match self {
@@ -80,6 +86,16 @@ enum PlayerType {
     Me,
     Foe,
     Neutral,
+}
+
+impl PlayerType {
+    fn as_points(&self) -> i16 {
+        match self {
+            Self::Foe => -1,
+            Self::Neutral => 0,
+            Self::Me => 1,
+        }
+    }
 }
 
 struct Player {
@@ -172,7 +188,7 @@ impl Square {
 
     fn track_cost(&self) -> u16 {
         match self.square_type {
-            SquareType::Tracks(_) => 0,
+            SquareType::Tracks(_) | SquareType::Town(_) => 0,
             SquareType::Plains => 1,
             SquareType::River => 2,
             SquareType::Mountains => 3,
@@ -331,6 +347,13 @@ impl<T> Index<Coord> for Map2D<T> {
     }
 }
 
+impl<T> Index<&Coord> for Map2D<T> {
+    type Output = T;
+    fn index(&self, index: &Coord) -> &Self::Output {
+        &self.0[index.y][index.x]
+    }
+}
+
 impl<T> IndexMut<Coord> for Map2D<T> {
     fn index_mut(&mut self, index: Coord) -> &mut Self::Output {
         &mut self.0[index.y][index.x]
@@ -343,10 +366,36 @@ impl<T> FromIterator<Vec<T>> for Map2D<T> {
     }
 }
 
+struct Path {
+    from: TownID,
+    to: TownID,
+    ink_cost: u16,
+    active_points: Option<i16>,
+    path: Vec<Coord>,
+}
+
+impl Path {
+    fn new(
+        from: TownID,
+        to: TownID,
+        ink_cost: u16,
+        active_points: Option<i16>,
+        path: Vec<Coord>,
+    ) -> Self {
+        Self {
+            from,
+            to,
+            ink_cost,
+            active_points,
+            path,
+        }
+    }
+}
+
 struct Game {
     map: Map2D<Square>,
     regions: Vec<Region>,
-    active_connections: Vec<Vec<bool>>,
+    active_connections: Vec<Vec<Option<i16>>>,
     enemy_tracks: Vec<Coord>,
     towns: Vec<Town>,
 }
@@ -395,7 +444,7 @@ impl Game {
     }
 
     fn get_turn_info(&mut self, me: &Player, foe: &Player) {
-        let mut active_connections = vec![vec![false; self.towns.len()]; self.towns.len()];
+        let mut active_connections = vec![vec![None; self.towns.len()]; self.towns.len()];
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
         for y in 0..self.map.height() {
             for x in 0..self.map.width() {
@@ -404,6 +453,31 @@ impl Game {
 
                 let instability = parse_i16!(inputs[1]); // region inked (destroyed) when this >= 3.
                 let inked = parse_i16!(inputs[2]); // true if region is destroyed.
+
+                let coord = Coord { x, y };
+                if inked == 1 {
+                    self.map[coord].change_type(SquareType::Inked);
+                    continue;
+                }
+
+                if tracks_owner == -1 {
+                    continue;
+                }
+
+                let owner = match tracks_owner {
+                    2 => PlayerType::Neutral,
+                    val if val == me.id => PlayerType::Me,
+                    val if val == foe.id => PlayerType::Foe,
+                    _ => panic!("Oops, I did it again! {}", tracks_owner),
+                };
+
+                if owner == PlayerType::Foe {
+                    enemy_tracks.push(coord);
+                }
+
+                self.map[coord].update_tracks(owner);
+
+                let points_for_owner = owner.as_points();
 
                 // if this cell is part of one or more railway connections, this will be town ids (separated by -) in a list separated by commas. e.g. 0-1,1-2,1-3. "x" otherwise.
                 let part_of_active_connections_str: &str = inputs[3].trim();
@@ -414,28 +488,20 @@ impl Game {
                         .collect_vec();
 
                     for active_connection in part_of_active_connections {
-                        active_connections[active_connection[0]][active_connection[1]] = true;
-                        active_connections[active_connection[1]][active_connection[0]] = true;
+                        let conn: &mut Option<i16> =
+                            &mut active_connections[active_connection[0]][active_connection[1]];
+                        *conn = match conn {
+                            Some(points) => Some(*points + points_for_owner),
+                            None => Some(points_for_owner),
+                        };
+
+                        let conn: &mut Option<i16> =
+                            &mut active_connections[active_connection[1]][active_connection[0]];
+                        *conn = match conn {
+                            Some(points) => Some(*points + points_for_owner),
+                            None => Some(points_for_owner),
+                        };
                     }
-                }
-
-                let coord = Coord { x, y };
-
-                if inked == 1 {
-                    self.map[coord].change_type(SquareType::Inked)
-                } else if tracks_owner != -1 {
-                    let owner = match tracks_owner {
-                        2 => PlayerType::Neutral,
-                        val if val == me.id => PlayerType::Me,
-                        val if val == foe.id => PlayerType::Foe,
-                        _ => panic!("Oops, I did it again! {}", tracks_owner),
-                    };
-
-                    if owner == PlayerType::Foe {
-                        enemy_tracks.push(coord);
-                    }
-
-                    self.map[coord].update_tracks(owner);
                 }
             }
         }
@@ -454,8 +520,25 @@ impl Game {
             .collect();
     }
 
-    fn calculate_best_track_placement(&self) -> Option<Action> {
-        let mut best_placement = (i16::MIN, None);
+    fn calculate_track_placement_actions(&self, all_paths: &[Path]) -> Vec<Action> {
+        let mut placement_coordinates = Vec::new();
+        let best_paths = self.choose_best_track_placement_paths(all_paths);
+
+        let mut ink_budget = 3;
+
+        for path in best_paths {
+            placement_coordinates
+                .append(&mut self.calculate_placement_squares_from_path(&path, &mut ink_budget));
+            if ink_budget <= 0 {
+                break;
+            }
+        }
+
+        Action::placements_from_coordinate_vec(placement_coordinates)
+    }
+
+    fn calculate_paths_between_towns(&self) -> Vec<Path> {
+        let mut paths: Vec<Path> = Vec::new();
 
         let a_star = AStar::new(&self.map);
 
@@ -463,25 +546,90 @@ impl Game {
             for desired_connection in town.desired_connections.iter() {
                 let new_town = &self.towns[desired_connection.0];
 
-                if self.active_connections[town.id.0][new_town.id.0] {
-                    continue;
-                }
+                let connection = self.active_connections[town.id.0][new_town.id.0];
 
-                if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
-                    let points = calculate_path_points(&path, &self.map);
-                    let profits = points - distance as i16;
-                    if profits > best_placement.0 {
-                        best_placement =
-                            (profits, Some(Action::AutoPlace(town.coord, new_town.coord)));
+                #[allow(clippy::collapsible_if)]
+                if connection.is_none() || connection.unwrap().is_negative() {
+                    if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
+                        paths.push(Path::new(
+                            town.id,
+                            new_town.id,
+                            distance,
+                            self.active_connections[town.id.0][new_town.id.0],
+                            path,
+                        ))
                     }
                 }
             }
         }
-
-        best_placement.1
+        paths
     }
 
-    fn calculate_best_disruption(&self) -> Option<Action> {
+    fn choose_best_track_placement_paths(&self, paths: &[Path]) -> Vec<Vec<Coord>> {
+        paths
+            .iter()
+            .filter(|path| path.active_points.is_none())
+            .sorted_by_key(|path| {
+                -(calculate_path_points(&path.path, &self.map) - path.ink_cost as i16)
+            })
+            .map(|path| path.path.clone())
+            .collect_vec()
+    }
+
+    fn calculate_placement_squares_from_path(
+        &self,
+        path: &Vec<Coord>,
+        ink_budget: &mut i16,
+    ) -> Vec<Coord> {
+        let mut placements: Vec<Coord> = Vec::with_capacity(3);
+
+        for coordinate in path {
+            let square = &self.map[coordinate];
+            match square.square_type {
+                SquareType::Tracks(_) | SquareType::Town(_) => continue,
+                SquareType::Inked => panic!("Cant place on destroyed square. How did we get here?"),
+                _ => {}
+            }
+            let track_cost = square.track_cost() as i16;
+            if track_cost <= *ink_budget {
+                placements.push(*coordinate);
+                *ink_budget -= track_cost;
+
+                if *ink_budget < 0 {
+                    break;
+                }
+            }
+        }
+
+        placements
+    }
+
+    fn calculate_best_disruption(&self, paths: &[Path]) -> Option<Action> {
+        let paths_to_disrupt = paths
+            .iter()
+            .filter(|path| {
+                path.active_points.is_some() && path.active_points.unwrap().is_negative()
+            })
+            .sorted_by_key(|path| path.active_points.unwrap())
+            .collect_vec();
+
+        for path in paths_to_disrupt {
+            let mut best_disruption = (i16::MIN, None);
+            for coordinates in path.path.iter() {
+                let region = &self.regions[self.map[*coordinates].region_id];
+                if region.is_inkable() && region.instability > best_disruption.0 {
+                    best_disruption = (
+                        region.instability,
+                        Some(Action::DisruptTracks(*coordinates)),
+                    )
+                }
+            }
+
+            if best_disruption.1.is_some() {
+                return best_disruption.1;
+            }
+        }
+
         let mut best_disruption = (i16::MIN, None);
 
         for coordinates in self.enemy_tracks.iter() {
@@ -731,8 +879,12 @@ pub fn main() {
 
         game.get_turn_info(&me, &foe);
 
-        let placement_move = game.calculate_best_track_placement();
-        let disruption_move = game.calculate_best_disruption();
+        // This includes finished paths. Can be used for disruption
+        let shortest_paths_between_towns = game.calculate_paths_between_towns();
+
+        let mut placement_moves =
+            game.calculate_track_placement_actions(&shortest_paths_between_towns);
+        let disruption_move = game.calculate_best_disruption(&shortest_paths_between_towns);
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
@@ -740,9 +892,7 @@ pub fn main() {
         // AUTOPLACE x1 y1 x2 y2 | PLACE_TRACKS x y | DISRUPT regionId | MESSAGE text
         let mut actions = vec![];
 
-        if let Some(placement_move) = placement_move {
-            actions.push(placement_move);
-        }
+        actions.append(&mut placement_moves);
 
         if let Some(disruption_move) = disruption_move {
             actions.push(disruption_move);
