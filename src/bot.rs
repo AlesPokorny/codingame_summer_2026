@@ -605,6 +605,37 @@ impl Game {
     }
 
     fn calculate_best_disruption(&self, paths: &[Path]) -> Option<Action> {
+        let regions_to_disrupt = self
+            .regions
+            .iter()
+            .enumerate()
+            .filter(|(region_id, region)| region.is_inkable())
+            .sorted_by_key(|(region_id, region)| {
+                let mut enemy_tracks_count = 0;
+                let mut score = 0;
+                for coord in region.coords.iter() {
+                    match self.map[coord].square_type {
+                        SquareType::Tracks(owner) => {
+                            match owner {
+                                PlayerType::Me => score -= 1,
+                                PlayerType::Foe => {
+                                    score += 1;
+                                    enemy_tracks_count += 1;
+                                },
+                                PlayerType::Neutral => enemy_tracks_count += 1,
+                            }
+                        }
+                        _ => continue,
+                    }
+                }
+                (-enemy_tracks_count, score, region.instability)
+            })
+            .collect_vec();
+
+        if regions_to_disrupt.len() > 0 {
+            return Some(Action::DisruptRegion(regions_to_disrupt[0].0));
+        }
+
         let paths_to_disrupt = paths
             .iter()
             .filter(|path| {
