@@ -548,6 +548,7 @@ impl Game {
 
                 let connection = self.active_connections[town.id.0][new_town.id.0];
 
+                #[allow(clippy::collapsible_if)]
                 if connection.is_none() || connection.unwrap().is_negative() {
                     if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
                         paths.push(Path::new(
@@ -603,7 +604,32 @@ impl Game {
         placements
     }
 
-    fn calculate_best_disruption(&self) -> Option<Action> {
+    fn calculate_best_disruption(&self, paths: &[Path]) -> Option<Action> {
+        let paths_to_disrupt = paths
+            .iter()
+            .filter(|path| {
+                path.active_points.is_some() && path.active_points.unwrap().is_negative()
+            })
+            .sorted_by_key(|path| path.active_points.unwrap())
+            .collect_vec();
+
+        for path in paths_to_disrupt {
+            let mut best_disruption = (i16::MIN, None);
+            for coordinates in path.path.iter() {
+                let region = &self.regions[self.map[*coordinates].region_id];
+                if region.is_inkable() && region.instability > best_disruption.0 {
+                    best_disruption = (
+                        region.instability,
+                        Some(Action::DisruptTracks(*coordinates)),
+                    )
+                }
+            }
+
+            if best_disruption.1.is_some() {
+                return best_disruption.1;
+            }
+        }
+
         let mut best_disruption = (i16::MIN, None);
 
         for coordinates in self.enemy_tracks.iter() {
@@ -858,7 +884,7 @@ pub fn main() {
 
         let mut placement_moves =
             game.calculate_track_placement_actions(&shortest_paths_between_towns);
-        let disruption_move = game.calculate_best_disruption();
+        let disruption_move = game.calculate_best_disruption(&shortest_paths_between_towns);
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
