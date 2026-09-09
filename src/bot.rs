@@ -454,6 +454,49 @@ impl Game {
             .collect();
     }
 
+    fn calculate_best_track_placement(&self) -> Option<Action> {
+        let mut best_placement = (i16::MIN, None);
+
+        let a_star = AStar::new(&self.map);
+
+        for (i, town) in self.towns.iter().enumerate() {
+            for desired_connection in town.desired_connections.iter() {
+                let new_town = &self.towns[desired_connection.0];
+
+                if self.active_connections[town.id.0][new_town.id.0] {
+                    continue;
+                }
+
+                if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
+                    let points = calculate_path_points(&path, &self.map);
+                    let profits = points - distance as i16;
+                    if profits > best_placement.0 {
+                        best_placement =
+                            (profits, Some(Action::AutoPlace(town.coord, new_town.coord)));
+                    }
+                }
+            }
+        }
+
+        best_placement.1
+    }
+
+    fn calculate_best_disruption(&self) -> Option<Action> {
+        let mut best_disruption = (i16::MIN, None);
+
+        for coordinates in self.enemy_tracks.iter() {
+            let region = &self.regions[self.map[*coordinates].region_id];
+            if region.is_inkable() && region.instability > best_disruption.0 {
+                best_disruption = (
+                    region.instability,
+                    Some(Action::DisruptTracks(*coordinates)),
+                )
+            }
+        }
+
+        best_disruption.1
+    }
+
     fn print_map(&self) {
         for row in self.map.0.iter() {
             let mut row_s = "".to_owned();
@@ -688,42 +731,8 @@ pub fn main() {
 
         game.get_turn_info(&me, &foe);
 
-        let mut best_placement = (i16::MIN, None);
-
-        let a_star = AStar::new(&game.map);
-
-        for (i, town) in game.towns.iter().enumerate() {
-            for desired_connection in town.desired_connections.iter() {
-                let new_town = &game.towns[desired_connection.0];
-
-                if game.active_connections[town.id.0][new_town.id.0] {
-                    continue;
-                }
-
-                if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
-                    let points = calculate_path_points(&path, &game.map);
-                    let profits = points - distance as i16;
-                    if profits > best_placement.0 {
-                        best_placement =
-                            (profits, Some(Action::AutoPlace(town.coord, new_town.coord)));
-                    }
-                }
-            }
-        }
-
-        let mut best_disruption = (i16::MIN, None);
-
-        for coordinates in game.enemy_tracks.iter() {
-            let region = &game.regions[game.map[*coordinates].region_id];
-            if region.is_inkable() && region.instability > best_disruption.0 {
-                best_disruption = (
-                    region.instability,
-                    Some(Action::DisruptTracks(*coordinates)),
-                )
-            }
-        }
-
-        game.print_map();
+        let placement_move = game.calculate_best_track_placement();
+        let disruption_move = game.calculate_best_disruption();
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
@@ -731,11 +740,11 @@ pub fn main() {
         // AUTOPLACE x1 y1 x2 y2 | PLACE_TRACKS x y | DISRUPT regionId | MESSAGE text
         let mut actions = vec![];
 
-        if let Some(placement_move) = best_placement.1 {
+        if let Some(placement_move) = placement_move {
             actions.push(placement_move);
         }
 
-        if let Some(disruption_move) = best_disruption.1 {
+        if let Some(disruption_move) = disruption_move {
             actions.push(disruption_move);
         }
 
