@@ -654,6 +654,17 @@ impl AStar {
     }
 }
 
+fn calculate_path_points(path: &[Coord], map: &Map2D<Square>) -> i16 {
+    path.iter()
+        .map(|coordinate| match map[*coordinate].square_type {
+            SquareType::Tracks(PlayerType::Foe) => -1,
+            SquareType::Tracks(PlayerType::Neutral) => 0,
+            SquareType::Inked => panic!("Can't build on inked squares"),
+            _ => 1,
+        })
+        .sum()
+}
+
 /**
  * Connect towns with your train tracks and disrupt the opponent's.
  **/
@@ -677,7 +688,7 @@ pub fn main() {
 
         game.get_turn_info(&me, &foe);
 
-        let mut best_placement = (u16::MAX, None);
+        let mut best_placement = (i16::MIN, None);
 
         let a_star = AStar::new(&game.map);
 
@@ -689,13 +700,13 @@ pub fn main() {
                     continue;
                 }
 
-                if let Some((distance, _)) = a_star.do_it(town.coord, new_town.coord)
-                    && distance < best_placement.0
-                {
-                    best_placement = (
-                        distance,
-                        Some(Action::AutoPlace(town.coord, new_town.coord)),
-                    );
+                if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
+                    let points = calculate_path_points(&path, &game.map);
+                    let profits = points - distance as i16;
+                    if profits > best_placement.0 {
+                        best_placement =
+                            (profits, Some(Action::AutoPlace(town.coord, new_town.coord)));
+                    }
                 }
             }
         }
