@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "codingame_2026_09"
+name = "codingame_summer_2026"
 version = "0.1.0"
 dependencies = [
  "itertools",
