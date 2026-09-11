@@ -570,7 +570,11 @@ impl Game {
             .iter()
             .filter(|path| path.active_points.is_none())
             .sorted_by_key(|path| {
-                (path.path.len(), path.ink_cost, -calculate_path_points(&path.path, &self.map))
+                (
+                    path.path.len(),
+                    path.ink_cost,
+                    -calculate_path_points(&path.path, &self.map),
+                )
             })
             .map(|path| path.path.clone())
             .collect_vec()
@@ -615,16 +619,14 @@ impl Game {
                 let mut score = 0;
                 for coord in region.coords.iter() {
                     match self.map[coord].square_type {
-                        SquareType::Tracks(owner) => {
-                            match owner {
-                                PlayerType::Me => score -= 1,
-                                PlayerType::Foe => {
-                                    score += 1;
-                                    enemy_tracks_count += 1;
-                                },
-                                PlayerType::Neutral => enemy_tracks_count += 1,
+                        SquareType::Tracks(owner) => match owner {
+                            PlayerType::Me => score -= 1,
+                            PlayerType::Foe => {
+                                score += 1;
+                                enemy_tracks_count += 1;
                             }
-                        }
+                            PlayerType::Neutral => enemy_tracks_count += 1,
+                        },
                         _ => continue,
                     }
                 }
