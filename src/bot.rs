@@ -551,10 +551,6 @@ impl Game {
                 #[allow(clippy::collapsible_if)]
                 if connection.is_none() || connection.unwrap().is_negative() {
                     if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
-                        eprintln!(
-                            "Path between towns {} and {}: {:?}",
-                            town.id.0, new_town.id.0, path
-                        );
                         paths.push(Path::new(
                             town.id,
                             new_town.id,
@@ -634,7 +630,7 @@ impl Game {
                         _ => continue,
                     }
                 }
-                (-enemy_tracks_count, score, region.instability)
+                (-enemy_tracks_count, -region.instability, -score)
             })
             .collect_vec();
 
