@@ -318,7 +318,7 @@ impl<T> Map2D<T> {
         let x = coordinate.x as i16;
         let y = coordinate.y as i16;
 
-        for (dx, dy) in [(-1, 0), (0, 1), (1, 0), (0, -1)] {
+        for (dy, dx) in [(-1, 0), (0, 1), (1, 0), (0, -1)] {
             let new_x = x + dx;
             let new_y = y + dy;
 
