@@ -763,7 +763,7 @@ impl AStarState {
     }
 }
 
-// reversed for binaryheap
+// For binary heap. f_score reversed, direction score not reversed.
 impl Ord for AStarState {
     fn cmp(&self, other: &Self) -> Ordering {
         other
