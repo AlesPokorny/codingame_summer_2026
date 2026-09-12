@@ -2,7 +2,7 @@
 #![allow(unused_variables)]
 
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, VecDeque};
 use std::fmt::{Debug, Display};
 use std::io;
 use std::ops::{Index, IndexMut};
@@ -120,7 +120,7 @@ impl Player {
 
 pub struct OutOfBoundsError;
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 enum SquareType {
     Plains,
     River,
@@ -146,7 +146,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-        .to_owned();
+            .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -318,7 +318,7 @@ impl<T> Map2D<T> {
         let x = coordinate.x as i16;
         let y = coordinate.y as i16;
 
-        for (dx, dy) in [(-1, 0), (0, 1), (1, 0), (0, -1)] {
+        for (dy, dx) in [(-1, 0), (0, 1), (1, 0), (0, -1)] {
             let new_x = x + dx;
             let new_y = y + dy;
 
@@ -510,10 +510,10 @@ impl Game {
     }
 
     fn get_towns(&mut self) {
-        let town_count = get_input!(i16);
+        let town_count = get_input!(usize);
         self.towns = (0..town_count)
             .map(|_| {
-                let town = Town::get();
+                let town = Town::get(town_count);
                 self.add_town_to_map(&town);
                 town
             })
@@ -648,6 +648,64 @@ impl Game {
         best_disruption.1
     }
 
+    fn calculate_expected_score(&self) -> (usize, usize) {
+        let mut my_total_score = 0;
+        let mut foe_total_score = 0;
+
+        for town in self.towns.iter() {
+            let mut queue = VecDeque::from([(town.coord, 0, 0)]);
+            let mut visited: Map2D<bool> =
+                Map2D::new(vec![vec![false; self.map.width()]; self.map.height()]);
+
+            while let Some((coord, my_score, foe_score)) = queue.pop_front() {
+                if visited[coord] {
+                    continue;
+                }
+
+                visited[coord] = true;
+
+                let mut my_extra_score = 0;
+                let mut foe_extra_score = 0;
+
+                match &self.map[coord].square_type {
+                    SquareType::Town(other_town) if town.is_desired_connection[other_town.id.0] => {
+                        eprintln!("Got from town {} to town {}, adding scores {} and {}", town.id.0, other_town.id.0, my_score, foe_score);
+                        my_total_score += my_score;
+                        foe_total_score += foe_score;
+                    }
+                    SquareType::Tracks(track) => {
+                        match track {
+                            PlayerType::Me => my_extra_score = 1,
+                            PlayerType::Foe => foe_extra_score = 1,
+                            _ => {}
+                        }
+                    }
+                    SquareType::Town(_) => {},
+                    _ => continue,
+                }
+
+                for neighbor in self.map.get_neighboring_coordinates(coord) {
+                    if visited[neighbor] {
+                        continue;
+                    }
+
+                    if self.map[neighbor].square_type == SquareType::Inked {
+                        // Technically redundant, but this is a good one for performance's sake.
+                        continue;
+                    }
+
+                    queue.push_back((
+                        neighbor,
+                        my_score + my_extra_score,
+                        foe_score + foe_extra_score,
+                    ));
+                }
+            }
+        }
+
+        (my_total_score, foe_total_score)
+    }
+
     fn print_map(&self) {
         for row in self.map.0.iter() {
             let mut row_s = "".to_owned();
@@ -659,7 +717,7 @@ impl Game {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 struct TownID(usize);
 
 #[derive(Clone)]
@@ -667,10 +725,11 @@ struct Town {
     id: TownID,
     coord: Coord,
     desired_connections: Vec<TownID>,
+    is_desired_connection: Vec<bool>,
 }
 
 impl Town {
-    fn get() -> Self {
+    fn get(town_count: usize) -> Self {
         let inputs = get_input_vector!();
 
         let desired_connections_str = inputs[3].trim();
@@ -685,10 +744,17 @@ impl Town {
                 .collect()
         };
 
+        let mut is_desired_connection = vec![false; town_count];
+
+        for desired_connection in desired_connections.iter() {
+            is_desired_connection[desired_connection.0] = true;
+        }
+
         Self {
             id: TownID(parse_usize!(inputs[0])),
             coord: Coord::from_i16_unsafe(parse_i16!(inputs[1]), parse_i16!(inputs[2])),
             desired_connections,
+            is_desired_connection,
         }
     }
 }
@@ -698,6 +764,8 @@ impl PartialEq for Town {
         self.id == other.id
     }
 }
+
+impl Eq for Town {}
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 struct AStarState {
@@ -777,7 +845,7 @@ impl AStar {
         Self { map: a_star_map }
     }
 
-fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
+    fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
         let mut open_set = BinaryHeap::new();
         let mut map = self.map.clone();
         let start_state = AStarState::new(self.heuristic(&start, &goal), 0, 0, start, None);
@@ -878,6 +946,8 @@ pub fn main() {
         foe.update_score(foe_score);
 
         game.get_turn_info(&me, &foe);
+
+        eprintln!("Expected extra score at previous round: {:?}", game.calculate_expected_score());
 
         // This includes finished paths. Can be used for disruption
         let shortest_paths_between_towns = game.calculate_paths_between_towns();
