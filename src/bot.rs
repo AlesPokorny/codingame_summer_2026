@@ -814,7 +814,7 @@ impl AStar {
         Self { map: a_star_map }
     }
 
-    fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
+fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
         let mut open_set = BinaryHeap::new();
         let mut map = self.map.clone();
         let start_state = AStarState::new(self.heuristic(&start, &goal), 0, 0, start, None, 0);
@@ -824,6 +824,9 @@ impl AStar {
         open_set.push(start_state);
 
         while let Some(current_state) = open_set.pop() {
+            if current_state.g_score > map[current_state.node].unwrap().g_score {
+                continue;
+            }
             if current_state.node == goal {
                 return Some((
                     current_state.g_score,
@@ -831,27 +834,19 @@ impl AStar {
                 ));
             }
 
-            // The borrow checker will be the death of me
-            // This wouldnt be such an issue if the values werent references but then we would have to clone everything in the method of Map2D
-            let neighbors = map
-                .get_neighboring_coordinates_and_values(current_state.node)
-                .into_iter()
-                .filter_map(|(c, state)| state.as_ref().map(|s| (c, *s)))
-                .collect::<Vec<(Coord, AStarState)>>();
+            for (neighbor_priority, neighbor_coordinate) in map.get_neighboring_coordinates(current_state.node).into_iter().enumerate() {
+                if let Some(mut neighbor_state) = map[neighbor_coordinate] {
+                    let tentative_g_score = current_state.g_score + neighbor_state.node_weight;
 
-            for (neighbor_priority, (neighbor_coordinate, mut neighbor_state)) in
-                neighbors.into_iter().enumerate()
-            {
-                let tentative_g_score = current_state.g_score + neighbor_state.node_weight;
+                    if tentative_g_score < neighbor_state.g_score {
+                        neighbor_state.h_score = self.heuristic(&neighbor_coordinate, &goal);
+                        neighbor_state.g_score = tentative_g_score;
+                        neighbor_state.prev_node = Some(current_state.node);
+                        neighbor_state.direction_score = neighbor_priority as u16;
 
-                if tentative_g_score < neighbor_state.g_score {
-                    neighbor_state.h_score = self.heuristic(&neighbor_coordinate, &goal);
-                    neighbor_state.g_score = tentative_g_score;
-                    neighbor_state.prev_node = Some(current_state.node);
-                    neighbor_state.direction_score = neighbor_priority as u16;
-
-                    open_set.push(neighbor_state);
-                    map[neighbor_coordinate] = Some(neighbor_state);
+                        open_set.push(neighbor_state);
+                        map[neighbor_coordinate] = Some(neighbor_state);
+                    }
                 }
             }
         }
