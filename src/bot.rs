@@ -814,7 +814,7 @@ impl AStar {
         Self { map: a_star_map }
     }
 
-fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
+    fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
         let mut open_set = BinaryHeap::new();
         let mut map = self.map.clone();
         let start_state = AStarState::new(self.heuristic(&start, &goal), 0, 0, start, None, 0);
@@ -834,7 +834,11 @@ fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
                 ));
             }
 
-            for (neighbor_priority, neighbor_coordinate) in map.get_neighboring_coordinates(current_state.node).into_iter().enumerate() {
+            for (neighbor_priority, neighbor_coordinate) in map
+                .get_neighboring_coordinates(current_state.node)
+                .into_iter()
+                .enumerate()
+            {
                 if let Some(mut neighbor_state) = map[neighbor_coordinate] {
                     let tentative_g_score = current_state.g_score + neighbor_state.node_weight;
 
