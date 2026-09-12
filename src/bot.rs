@@ -551,6 +551,10 @@ impl Game {
                 #[allow(clippy::collapsible_if)]
                 if connection.is_none() || connection.unwrap().is_negative() {
                     if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
+                        eprintln!(
+                            "Path between towns {} and {}: {:?}",
+                            town.id.0, new_town.id.0, path
+                        );
                         paths.push(Path::new(
                             town.id,
                             new_town.id,
@@ -634,7 +638,7 @@ impl Game {
             })
             .collect_vec();
 
-        if regions_to_disrupt.len() > 0 {
+        if !regions_to_disrupt.is_empty() {
             return Some(Action::DisruptRegion(regions_to_disrupt[0].0));
         }
 
@@ -736,6 +740,7 @@ struct AStarState {
     node_weight: u16,
     node: Coord,
     prev_node: Option<Coord>,
+    direction_score: u16,
 }
 
 impl AStarState {
@@ -745,6 +750,7 @@ impl AStarState {
         node_weight: u16,
         node: Coord,
         prev_node: Option<Coord>,
+        direction_score: u16,
     ) -> Self {
         Self {
             h_score,
@@ -752,6 +758,7 @@ impl AStarState {
             node_weight,
             node,
             prev_node,
+            direction_score,
         }
     }
 
@@ -763,7 +770,10 @@ impl AStarState {
 // reversed for binaryheap
 impl Ord for AStarState {
     fn cmp(&self, other: &Self) -> Ordering {
-        other.f_score().cmp(&self.f_score())
+        other
+            .f_score()
+            .cmp(&self.f_score())
+            .then_with(|| self.direction_score.cmp(&other.direction_score))
     }
 }
 
@@ -795,6 +805,7 @@ impl AStar {
                                 square.track_cost(),
                                 Coord::new(x, y),
                                 None,
+                                0,
                             ))
                         } else {
                             None
@@ -810,9 +821,9 @@ impl AStar {
     fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
         let mut open_set = BinaryHeap::new();
         let mut map = self.map.clone();
-        let start_state = AStarState::new(self.heuristic(&start, &goal), 0, 0, start, None);
+        let start_state = AStarState::new(self.heuristic(&start, &goal), 0, 0, start, None, 0);
         map[start] = Some(start_state);
-        map[goal] = Some(AStarState::new(0, u16::MAX, 0, goal, None));
+        map[goal] = Some(AStarState::new(0, u16::MAX, 0, goal, None, 0));
 
         open_set.push(start_state);
 
@@ -832,13 +843,16 @@ impl AStar {
                 .filter_map(|(c, state)| state.as_ref().map(|s| (c, *s)))
                 .collect::<Vec<(Coord, AStarState)>>();
 
-            for (neighbor_coordinate, mut neighbor_state) in neighbors.into_iter() {
+            for (neighbor_priority, (neighbor_coordinate, mut neighbor_state)) in
+                neighbors.into_iter().enumerate()
+            {
                 let tentative_g_score = current_state.g_score + neighbor_state.node_weight;
 
                 if tentative_g_score < neighbor_state.g_score {
                     neighbor_state.h_score = self.heuristic(&neighbor_coordinate, &goal);
                     neighbor_state.g_score = tentative_g_score;
                     neighbor_state.prev_node = Some(current_state.node);
+                    neighbor_state.direction_score = neighbor_priority as u16;
 
                     open_set.push(neighbor_state);
                     map[neighbor_coordinate] = Some(neighbor_state);
