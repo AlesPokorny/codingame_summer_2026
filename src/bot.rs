@@ -126,7 +126,7 @@ enum SquareType {
     River,
     Mountains,
     Poi,
-    Town(Town),
+    Town(TownID),
     Tracks(PlayerType),
     Inked,
 }
@@ -486,7 +486,7 @@ impl Game {
     fn add_town_to_map(&mut self, town: &Town) {
         let region_id = self.map[town.coord].region_id;
 
-        self.map[town.coord].change_type(SquareType::Town(town.clone()));
+        self.map[town.coord].change_type(SquareType::Town(town.id));
 
         if let Some(region) = self.regions.get_mut(region_id) {
             region.instability = 4;
@@ -1068,7 +1068,7 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
             let mut foe_extra_score = 0;
 
             match &map[coord].square_type {
-                SquareType::Town(other_town) if town.is_desired_connection[other_town.id.0] => {
+                SquareType::Town(other_town_id) if town.is_desired_connection[other_town_id.0] => {
                     // eprintln!("Got from town {} to town {}, adding scores {} and {}", town.id.0, other_town.id.0, my_score, foe_score);
                     my_total_score += my_score;
                     foe_total_score += foe_score;
