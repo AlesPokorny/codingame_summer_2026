@@ -608,9 +608,9 @@ impl Game {
         }
     }
 
-    fn calculate_track_placement_actions(&self, all_paths: &[Path]) -> Vec<Action> {
+    fn calculate_track_placement_actions(&self) -> Vec<Action> {
         let mut placement_coordinates = Vec::new();
-        let best_paths = self.choose_best_track_placement_paths(all_paths);
+        let best_paths = self.choose_best_track_placement_paths();
 
         let mut ink_budget = 3;
 
@@ -679,10 +679,14 @@ impl Game {
         paths
     }
 
-    fn choose_best_track_placement_paths(&self, paths: &[Path]) -> Vec<Vec<Coord>> {
-        paths
+    fn choose_best_track_placement_paths(&self) -> Vec<Vec<Coord>> {
+        self.shortest_paths
             .iter()
-            .filter(|path| path.is_active(&self.active_connections))
+            .flatten()
+            .filter_map(|path| {
+                path.as_ref()
+                    .filter(|p| p.is_active(&self.active_connections))
+            })
             .sorted_by_key(|path| {
                 let mut new_map = self.map.clone();
 
@@ -730,7 +734,7 @@ impl Game {
         placements
     }
 
-    fn calculate_best_disruption(&self, paths: &[Path]) -> Option<Action> {
+    fn calculate_best_disruption(&self) -> Option<Action> {
         let regions_to_disrupt = self
             .regions
             .iter()
@@ -760,14 +764,19 @@ impl Game {
             return Some(Action::DisruptRegion(regions_to_disrupt[0].0));
         }
 
-        let paths_to_disrupt = paths
+        let paths_to_disrupt = self
+            .shortest_paths
             .iter()
+            .flatten()
             .filter_map(|path| {
-                let points = path.active_points(&self.active_connections);
-                if let Some(active_points) = points
-                    && active_points.is_negative()
-                {
-                    Some((active_points, path))
+                if let Some(p) = path {
+                    if let Some(active_points) = p.active_points(&self.active_connections)
+                        && active_points.is_negative()
+                    {
+                        Some((active_points, p))
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -1126,12 +1135,8 @@ pub fn main() {
             calculate_expected_score(&game.map, &game.towns)
         );
 
-        // This includes finished paths. Can be used for disruption
-        let shortest_paths_between_towns = game.calculate_paths_between_towns();
-
-        let mut placement_moves =
-            game.calculate_track_placement_actions(&shortest_paths_between_towns);
-        let disruption_move = game.calculate_best_disruption(&shortest_paths_between_towns);
+        let mut placement_moves = game.calculate_track_placement_actions();
+        let disruption_move = game.calculate_best_disruption();
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
