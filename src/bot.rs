@@ -146,7 +146,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-            .to_owned();
+        .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -547,7 +547,7 @@ impl Game {
             for y in 0..self.map.height() {
                 let new_coord = Coord::new(x, y);
                 match self.map[new_coord].square_type {
-                    SquareType::Plains | SquareType::River | SquareType::Mountains => {},
+                    SquareType::Plains | SquareType::River | SquareType::Mountains => {}
                     _ => continue,
                 }
 
@@ -954,8 +954,7 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
 
     for town in towns.iter() {
         let mut queue = VecDeque::from([(town.coord, 0, 0)]);
-        let mut visited: Map2D<bool> =
-            Map2D::new(vec![vec![false; map.width()]; map.height()]);
+        let mut visited: Map2D<bool> = Map2D::new(vec![vec![false; map.width()]; map.height()]);
 
         while let Some((coord, my_score, foe_score)) = queue.pop_front() {
             if visited[coord] {
@@ -973,14 +972,12 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
                     my_total_score += my_score;
                     foe_total_score += foe_score;
                 }
-                SquareType::Tracks(track) => {
-                    match track {
-                        PlayerType::Me => my_extra_score = 1,
-                        PlayerType::Foe => foe_extra_score = 1,
-                        _ => {}
-                    }
-                }
-                SquareType::Town(_) => {},
+                SquareType::Tracks(track) => match track {
+                    PlayerType::Me => my_extra_score = 1,
+                    PlayerType::Foe => foe_extra_score = 1,
+                    _ => {}
+                },
+                SquareType::Town(_) => {}
                 _ => continue,
             }
 
@@ -1029,7 +1026,10 @@ pub fn main() {
 
         game.get_turn_info(&me, &foe);
 
-        eprintln!("Expected extra score at previous round: {:?}", calculate_expected_score(&game.map, &game.towns));
+        eprintln!(
+            "Expected extra score at previous round: {:?}",
+            calculate_expected_score(&game.map, &game.towns)
+        );
 
         // This includes finished paths. Can be used for disruption
         let shortest_paths_between_towns = game.calculate_paths_between_towns();
