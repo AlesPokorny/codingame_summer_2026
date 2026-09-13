@@ -2,7 +2,7 @@
 #![allow(unused_variables)]
 
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, VecDeque};
 use std::fmt::{Debug, Display};
 use std::io;
 use std::ops::{Index, IndexMut};
@@ -120,7 +120,7 @@ impl Player {
 
 pub struct OutOfBoundsError;
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 enum SquareType {
     Plains,
     River,
@@ -510,10 +510,10 @@ impl Game {
     }
 
     fn get_towns(&mut self) {
-        let town_count = get_input!(i16);
+        let town_count = get_input!(usize);
         self.towns = (0..town_count)
             .map(|_| {
-                let town = Town::get();
+                let town = Town::get(town_count);
                 self.add_town_to_map(&town);
                 town
             })
@@ -534,7 +534,39 @@ impl Game {
             }
         }
 
-        Action::placements_from_coordinate_vec(placement_coordinates)
+        if !placement_coordinates.is_empty() {
+            return Action::placements_from_coordinate_vec(placement_coordinates);
+        }
+
+        eprintln!("Resorting to a tile, any tile...");
+        // Find the one track that will give you the most amount of points
+        let mut best_score = 0;
+        let mut best_coordinate = None;
+
+        for x in 0..self.map.width() {
+            for y in 0..self.map.height() {
+                let new_coord = Coord::new(x, y);
+                match self.map[new_coord].square_type {
+                    SquareType::Plains | SquareType::River | SquareType::Mountains => {}
+                    _ => continue,
+                }
+
+                let mut new_map = self.map.clone();
+                new_map[new_coord].square_type = SquareType::Tracks(PlayerType::Me);
+                let new_score = calculate_expected_score(&new_map, &self.towns);
+
+                if new_score.0 - new_score.1 > best_score {
+                    best_score = new_score.0 - new_score.1;
+                    best_coordinate = Some(new_coord);
+                }
+            }
+        }
+
+        if let Some(coordinate) = best_coordinate {
+            Action::placements_from_coordinate_vec(vec![coordinate])
+        } else {
+            vec![]
+        }
     }
 
     fn calculate_paths_between_towns(&self) -> Vec<Path> {
@@ -570,10 +602,18 @@ impl Game {
             .iter()
             .filter(|path| path.active_points.is_none())
             .sorted_by_key(|path| {
+                let mut new_map = self.map.clone();
+
+                for coord in &path.path {
+                    new_map[*coord].square_type = SquareType::Tracks(PlayerType::Me);
+                }
+
+                let expected_score = calculate_expected_score(&new_map, &self.towns);
+
                 (
                     path.path.len(),
                     path.ink_cost,
-                    -calculate_path_points(&path.path, &self.map),
+                    expected_score.1 - expected_score.0,
                 )
             })
             .map(|path| path.path.clone())
@@ -689,7 +729,7 @@ impl Game {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 struct TownID(usize);
 
 #[derive(Clone)]
@@ -697,10 +737,11 @@ struct Town {
     id: TownID,
     coord: Coord,
     desired_connections: Vec<TownID>,
+    is_desired_connection: Vec<bool>,
 }
 
 impl Town {
-    fn get() -> Self {
+    fn get(town_count: usize) -> Self {
         let inputs = get_input_vector!();
 
         let desired_connections_str = inputs[3].trim();
@@ -715,10 +756,17 @@ impl Town {
                 .collect()
         };
 
+        let mut is_desired_connection = vec![false; town_count];
+
+        for desired_connection in desired_connections.iter() {
+            is_desired_connection[desired_connection.0] = true;
+        }
+
         Self {
             id: TownID(parse_usize!(inputs[0])),
             coord: Coord::from_i16_unsafe(parse_i16!(inputs[1]), parse_i16!(inputs[2])),
             desired_connections,
+            is_desired_connection,
         }
     }
 }
@@ -728,6 +776,8 @@ impl PartialEq for Town {
         self.id == other.id
     }
 }
+
+impl Eq for Town {}
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 struct AStarState {
@@ -898,6 +948,61 @@ fn calculate_path_points(path: &[Coord], map: &Map2D<Square>) -> i16 {
         .sum()
 }
 
+fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usize) {
+    let mut my_total_score = 0;
+    let mut foe_total_score = 0;
+
+    for town in towns.iter() {
+        let mut queue = VecDeque::from([(town.coord, 0, 0)]);
+        let mut visited: Map2D<bool> = Map2D::new(vec![vec![false; map.width()]; map.height()]);
+
+        while let Some((coord, my_score, foe_score)) = queue.pop_front() {
+            if visited[coord] {
+                continue;
+            }
+
+            visited[coord] = true;
+
+            let mut my_extra_score = 0;
+            let mut foe_extra_score = 0;
+
+            match &map[coord].square_type {
+                SquareType::Town(other_town) if town.is_desired_connection[other_town.id.0] => {
+                    // eprintln!("Got from town {} to town {}, adding scores {} and {}", town.id.0, other_town.id.0, my_score, foe_score);
+                    my_total_score += my_score;
+                    foe_total_score += foe_score;
+                }
+                SquareType::Tracks(track) => match track {
+                    PlayerType::Me => my_extra_score = 1,
+                    PlayerType::Foe => foe_extra_score = 1,
+                    _ => {}
+                },
+                SquareType::Town(_) => {}
+                _ => continue,
+            }
+
+            for neighbor in map.get_neighboring_coordinates(coord) {
+                if visited[neighbor] {
+                    continue;
+                }
+
+                if map[neighbor].square_type == SquareType::Inked {
+                    // Technically redundant, but this is a good one for performance's sake.
+                    continue;
+                }
+
+                queue.push_back((
+                    neighbor,
+                    my_score + my_extra_score,
+                    foe_score + foe_extra_score,
+                ));
+            }
+        }
+    }
+
+    (my_total_score, foe_total_score)
+}
+
 /**
  * Connect towns with your train tracks and disrupt the opponent's.
  **/
@@ -920,6 +1025,11 @@ pub fn main() {
         foe.update_score(foe_score);
 
         game.get_turn_info(&me, &foe);
+
+        eprintln!(
+            "Expected extra score at previous round: {:?}",
+            calculate_expected_score(&game.map, &game.towns)
+        );
 
         // This includes finished paths. Can be used for disruption
         let shortest_paths_between_towns = game.calculate_paths_between_towns();
