@@ -1154,7 +1154,11 @@ pub fn main() {
             .map(|action| action.to_string())
             .join(";");
 
-        eprintln!("Turn took {} ms, out of which {} ms was getting turn info", turn_start.elapsed().as_millis(), duration_after_getting_turn_info);
+        eprintln!(
+            "Turn took {} ms, out of which {} ms was getting turn info",
+            turn_start.elapsed().as_millis(),
+            duration_after_getting_turn_info
+        );
         println!("{}", actions_string);
     }
 }
