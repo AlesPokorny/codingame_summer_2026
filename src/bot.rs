@@ -571,8 +571,9 @@ impl Game {
             .filter(|path| path.active_points.is_none())
             .sorted_by_key(|path| {
                 (
-                    -(calculate_path_points(&path.path, &self.map) - path.ink_cost as i16),
+                    path.path.len(),
                     path.ink_cost,
+                    -calculate_path_points(&path.path, &self.map),
                 )
             })
             .map(|path| path.path.clone())
@@ -608,6 +609,35 @@ impl Game {
     }
 
     fn calculate_best_disruption(&self, paths: &[Path]) -> Option<Action> {
+        let regions_to_disrupt = self
+            .regions
+            .iter()
+            .enumerate()
+            .filter(|(region_id, region)| region.is_inkable())
+            .sorted_by_key(|(region_id, region)| {
+                let mut enemy_tracks_count = 0;
+                let mut score = 0;
+                for coord in region.coords.iter() {
+                    match self.map[coord].square_type {
+                        SquareType::Tracks(owner) => match owner {
+                            PlayerType::Me => score -= 1,
+                            PlayerType::Foe => {
+                                score += 1;
+                                enemy_tracks_count += 1;
+                            }
+                            PlayerType::Neutral => enemy_tracks_count += 1,
+                        },
+                        _ => continue,
+                    }
+                }
+                (-enemy_tracks_count, -region.instability, -score)
+            })
+            .collect_vec();
+
+        if !regions_to_disrupt.is_empty() {
+            return Some(Action::DisruptRegion(regions_to_disrupt[0].0));
+        }
+
         let paths_to_disrupt = paths
             .iter()
             .filter(|path| {
@@ -774,6 +804,7 @@ struct AStarState {
     node_weight: u16,
     node: Coord,
     prev_node: Option<Coord>,
+    direction_score: u16,
 }
 
 impl AStarState {
@@ -783,6 +814,7 @@ impl AStarState {
         node_weight: u16,
         node: Coord,
         prev_node: Option<Coord>,
+        direction_score: u16,
     ) -> Self {
         Self {
             h_score,
@@ -790,6 +822,7 @@ impl AStarState {
             node_weight,
             node,
             prev_node,
+            direction_score,
         }
     }
 
@@ -798,10 +831,13 @@ impl AStarState {
     }
 }
 
-// reversed for binaryheap
+// For binary heap. f_score reversed, direction score not reversed.
 impl Ord for AStarState {
     fn cmp(&self, other: &Self) -> Ordering {
-        other.f_score().cmp(&self.f_score())
+        other
+            .f_score()
+            .cmp(&self.f_score())
+            .then_with(|| self.direction_score.cmp(&other.direction_score))
     }
 }
 
@@ -833,6 +869,7 @@ impl AStar {
                                 square.track_cost(),
                                 Coord::new(x, y),
                                 None,
+                                0,
                             ))
                         } else {
                             None
@@ -848,9 +885,9 @@ impl AStar {
     fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
         let mut open_set = BinaryHeap::new();
         let mut map = self.map.clone();
-        let start_state = AStarState::new(self.heuristic(&start, &goal), 0, 0, start, None);
+        let start_state = AStarState::new(self.heuristic(&start, &goal), 0, 0, start, None, 0);
         map[start] = Some(start_state);
-        map[goal] = Some(AStarState::new(0, u16::MAX, 0, goal, None));
+        map[goal] = Some(AStarState::new(0, u16::MAX, 0, goal, None, 0));
 
         open_set.push(start_state);
 
@@ -865,7 +902,11 @@ impl AStar {
                 ));
             }
 
-            for neighbor_coordinate in map.get_neighboring_coordinates(current_state.node) {
+            for (neighbor_priority, neighbor_coordinate) in map
+                .get_neighboring_coordinates(current_state.node)
+                .into_iter()
+                .enumerate()
+            {
                 if let Some(mut neighbor_state) = map[neighbor_coordinate] {
                     let tentative_g_score = current_state.g_score + neighbor_state.node_weight;
 
@@ -873,6 +914,7 @@ impl AStar {
                         neighbor_state.h_score = self.heuristic(&neighbor_coordinate, &goal);
                         neighbor_state.g_score = tentative_g_score;
                         neighbor_state.prev_node = Some(current_state.node);
+                        neighbor_state.direction_score = neighbor_priority as u16;
 
                         open_set.push(neighbor_state);
                         map[neighbor_coordinate] = Some(neighbor_state);
