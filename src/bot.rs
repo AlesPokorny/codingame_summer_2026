@@ -325,7 +325,7 @@ impl BitMap {
     }
 
     fn intersects(&self, rhs: &BitMap) -> bool {
-        self.0.iter().zip(&rhs.0).map(|(x, y)| x & y).sum::<u32>() > 0
+        self.0.iter().zip(&rhs.0).map(|(x, y)| x & y).any(|x| x > 0)
     }
 }
 
