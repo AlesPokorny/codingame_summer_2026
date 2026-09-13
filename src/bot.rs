@@ -401,15 +401,13 @@ impl<T> FromIterator<Vec<T>> for Map2D<T> {
 
 #[derive(Clone)]
 struct Path {
-    from: TownID,
-    to: TownID,
     ink_cost: u16,
     path: Vec<Coord>,
     bit_path: BitMap,
 }
 
 impl Path {
-    fn new(from: TownID, to: TownID, ink_cost: u16, path: Vec<Coord>, map_height: usize) -> Self {
+    fn new(ink_cost: u16, path: Vec<Coord>, map_height: usize) -> Self {
         let mut bit_path = BitMap::new(map_height);
 
         for coordinate in path.iter() {
@@ -417,20 +415,28 @@ impl Path {
         }
 
         Self {
-            from,
-            to,
             ink_cost,
             path,
             bit_path,
         }
     }
 
-    fn is_active(&self, active_connections: &[Vec<Option<i16>>]) -> bool {
-        active_connections[self.from.0][self.to.0].is_none()
+    fn is_active(
+        &self,
+        from: &TownID,
+        to: &TownID,
+        active_connections: &[Vec<Option<i16>>],
+    ) -> bool {
+        active_connections[from.0][to.0].is_none()
     }
 
-    fn active_points(&self, active_connections: &[Vec<Option<i16>>]) -> Option<i16> {
-        active_connections[self.from.0][self.to.0]
+    fn active_points(
+        &self,
+        from: &TownID,
+        to: &TownID,
+        active_connections: &[Vec<Option<i16>>],
+    ) -> Option<i16> {
+        active_connections[from.0][to.0]
     }
 
     fn intersects_bitmap(&self, bit_path: &BitMap) -> bool {
@@ -680,12 +686,12 @@ impl Game {
     }
 
     fn choose_best_track_placement_paths(&self) -> Vec<Vec<Coord>> {
-        self.shortest_paths
+        self.desired_connections
             .iter()
-            .flatten()
-            .filter_map(|path| {
-                path.as_ref()
-                    .filter(|p| p.is_active(&self.active_connections))
+            .filter_map(|(from, to)| {
+                self.shortest_paths[from.0][to.0]
+                    .as_ref()
+                    .filter(|p| p.is_active(from, to, &self.active_connections))
             })
             .sorted_by_key(|path| {
                 let mut new_map = self.map.clone();
@@ -765,12 +771,11 @@ impl Game {
         }
 
         let paths_to_disrupt = self
-            .shortest_paths
+            .desired_connections
             .iter()
-            .flatten()
-            .filter_map(|path| {
-                if let Some(p) = path {
-                    if let Some(active_points) = p.active_points(&self.active_connections)
+            .filter_map(|(from, to)| {
+                if let Some(p) = &self.shortest_paths[from.0][to.0] {
+                    if let Some(active_points) = p.active_points(from, to, &self.active_connections)
                         && active_points.is_negative()
                     {
                         Some((active_points, p))
@@ -977,8 +982,6 @@ impl AStar {
             }
             if current_state.node == goal {
                 return Some(Path::new(
-                    TownID(0), // TODO: Change this!!
-                    TownID(0),
                     current_state.g_score,
                     self.reconstruct_path(&map, current_state.node),
                     self.map.height(),
