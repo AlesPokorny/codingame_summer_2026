@@ -65,22 +65,17 @@ mod tests {
                     x: coords.0.parse::<usize>().unwrap(),
                     y: coords.1.parse::<usize>().unwrap(),
                 };
-                let mut is_desired_connection = vec![false; n_towns];
-                let desired_connections = split_s[2]
-                    .split("-")
-                    .filter(|x| *x != "")
-                    .map(|x| {
-                        let id = TownID(x.parse::<usize>().unwrap());
-                        is_desired_connection[id.0] = true;
-                        id
-                    })
-                    .collect_vec();
+                let mut are_desired_connections = 0;
+                for x in split_s[2].split("-") {
+                    if x != "" {
+                        are_desired_connections ^= 1 << x.parse::<usize>().unwrap();
+                    }
+                }
                 let is_desired_connection = vec![false; n_towns];
                 Town {
                     id: TownID(split_s[0].parse::<usize>().unwrap()),
                     coord,
-                    desired_connections,
-                    is_desired_connection,
+                    are_desired_connections,
                 }
             })
             .collect_vec();
@@ -91,9 +86,8 @@ mod tests {
         let desired_connections = towns
             .iter()
             .map(|t| {
-                t.desired_connections
-                    .iter()
-                    .map(|to| (t.id, *to))
+                t.desired_connections_iter()
+                    .map(|to| (t.id, to))
                     .collect_vec()
             })
             .flatten()
