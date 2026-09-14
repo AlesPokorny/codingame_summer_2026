@@ -869,7 +869,7 @@ impl Game {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct TownID(pub usize);
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct Town {
     pub id: TownID,
     pub coord: Coord,
