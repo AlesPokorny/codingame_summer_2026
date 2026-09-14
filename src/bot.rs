@@ -580,9 +580,8 @@ impl Game {
                 let town = Town::get(town_count);
                 self.add_town_to_map(&town);
                 let mut desired_connections = town
-                    .desired_connections
-                    .iter()
-                    .map(|to_id| (town.id, *to_id))
+                    .desired_connections_iter()
+                    .map(|to_id| (town.id, to_id))
                     .collect_vec();
                 self.desired_connections.append(&mut desired_connections);
                 town
@@ -670,7 +669,7 @@ impl Game {
         let a_star = AStar::new(&self.map);
 
         for (i, town) in self.towns.iter().enumerate() {
-            for desired_connection in town.desired_connections.iter() {
+            for desired_connection in town.desired_connections_iter() {
                 let new_town = &self.towns[desired_connection.0];
 
                 let connection = self.active_connections[town.id.0][new_town.id.0];
@@ -859,8 +858,7 @@ impl Game {
 
         for town in self.towns.iter() {
             let connections = town
-                .desired_connections
-                .iter()
+                .desired_connections_iter()
                 .map(|id| id.0.to_string())
                 .join("-");
             eprintln!("{},{},{}", town.id.0, town.coord, connections);
@@ -875,8 +873,7 @@ pub struct TownID(pub usize);
 pub struct Town {
     pub id: TownID,
     pub coord: Coord,
-    pub desired_connections: Vec<TownID>,
-    pub is_desired_connection: Vec<bool>,
+    pub are_desired_connections: u16,
 }
 
 impl Town {
@@ -885,28 +882,34 @@ impl Town {
 
         let desired_connections_str = inputs[3].trim();
 
-        let desired_connections = if desired_connections_str == "x" {
-            vec![]
-        } else {
-            inputs[3]
-                .trim()
-                .split(",")
-                .map(|x| TownID(parse_usize!(x)))
-                .collect()
+        let mut are_desired_connections = 0;
+
+        if desired_connections_str != "x" {
+            for x in inputs[3].trim().split(",") {
+                are_desired_connections ^= 1 << parse_usize!(x);
+            }
         };
-
-        let mut is_desired_connection = vec![false; town_count];
-
-        for desired_connection in desired_connections.iter() {
-            is_desired_connection[desired_connection.0] = true;
-        }
 
         Self {
             id: TownID(parse_usize!(inputs[0])),
             coord: Coord::from_i16_unsafe(parse_i16!(inputs[1]), parse_i16!(inputs[2])),
-            desired_connections,
-            is_desired_connection,
+            are_desired_connections,
         }
+    }
+
+    pub fn is_desired_connection(&self, other: &TownID) -> bool {
+        self.are_desired_connections & (1 << other.0) != 0
+    }
+
+    pub fn desired_connections_iter(&self) -> impl Iterator<Item = TownID> {
+        // There are max 12 towns
+        (0..12).filter_map(|i| {
+            if self.are_desired_connections & (1 << i) != 0 {
+                Some(TownID(i))
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -1107,7 +1110,7 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
             let mut foe_extra_score = 0;
 
             match &map[coord].square_type {
-                SquareType::Town(other_town_id) if town.is_desired_connection[other_town_id.0] => {
+                SquareType::Town(other_town_id) if town.is_desired_connection(other_town_id) => {
                     // eprintln!("Got from town {} to town {}, adding scores {} and {}", town.id.0, other_town.id.0, my_score, foe_score);
                     my_total_score += my_score;
                     foe_total_score += foe_score;
