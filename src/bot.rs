@@ -120,7 +120,7 @@ impl Player {
 
 pub struct OutOfBoundsError;
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Copy, Clone, Eq, PartialEq)]
 enum SquareType {
     Plains,
     River,
@@ -163,7 +163,7 @@ impl From<&String> for SquareType {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Square {
     region_id: usize,
     square_type: SquareType,
