@@ -605,6 +605,7 @@ impl Game {
         let a_star = AStar::new(&self.map);
 
         for (from, to) in self.desired_connections.iter() {
+            // if there was no possible path before, there can't be one now
             if let Some(old_path) = &self.shortest_paths[from.0][to.0]
                 && old_path.intersects_bitmap(&newly_inked_squares)
             {
