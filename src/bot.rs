@@ -765,22 +765,14 @@ impl Game {
             .enumerate()
             .filter(|(_, region)| region.is_inkable())
             .sorted_by_key(|(_, region)| {
-                let mut enemy_tracks_count = 0;
-                let mut score = 0;
+                let mut new_map = self.map.clone();
+
                 for coord in region.coords.iter() {
-                    match self.map[coord].square_type {
-                        SquareType::Tracks(owner) => match owner {
-                            PlayerType::Me => score -= 1,
-                            PlayerType::Foe => {
-                                score += 1;
-                                enemy_tracks_count += 1;
-                            }
-                            PlayerType::Neutral => enemy_tracks_count += 1,
-                        },
-                        _ => continue,
-                    }
+                    new_map[*coord].square_type = SquareType::Inked;
                 }
-                (-enemy_tracks_count, -region.instability, -score)
+
+                let score = calculate_expected_score(&new_map, &self.towns);
+                (score.1 - score.0, -region.instability)
             })
             .collect_vec();
 
