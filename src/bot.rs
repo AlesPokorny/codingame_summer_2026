@@ -120,13 +120,13 @@ impl Player {
 
 pub struct OutOfBoundsError;
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Copy, Clone, Eq, PartialEq)]
 enum SquareType {
     Plains,
     River,
     Mountains,
     Poi,
-    Town(Town),
+    Town(TownID),
     Tracks(PlayerType),
     Inked,
 }
@@ -163,7 +163,7 @@ impl From<&String> for SquareType {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Square {
     region_id: usize,
     square_type: SquareType,
@@ -297,6 +297,39 @@ impl Region {
 }
 
 #[derive(Clone)]
+struct BitMap(Vec<u32>);
+
+impl BitMap {
+    fn new(height: usize) -> Self {
+        Self(vec![0; height])
+    }
+
+    fn get(&self, index: &Coord) -> bool {
+        (self.0[index.y] & (1 << index.x)) != 0
+    }
+
+    fn set(&mut self, index: &Coord, value: bool) {
+        if value {
+            self.set_one(index)
+        } else {
+            self.set_zero(index)
+        }
+    }
+
+    fn set_one(&mut self, index: &Coord) {
+        self.0[index.y] |= 1 << index.x;
+    }
+
+    fn set_zero(&mut self, index: &Coord) {
+        self.0[index.y] &= !(1 << index.x);
+    }
+
+    fn intersects(&self, rhs: &BitMap) -> bool {
+        self.0.iter().zip(&rhs.0).map(|(x, y)| x & y).any(|x| x > 0)
+    }
+}
+
+#[derive(Clone)]
 struct Map2D<T>(Vec<Vec<T>>);
 
 impl<T> Map2D<T> {
@@ -366,29 +399,48 @@ impl<T> FromIterator<Vec<T>> for Map2D<T> {
     }
 }
 
+#[derive(Clone)]
 struct Path {
-    from: TownID,
-    to: TownID,
     ink_cost: u16,
-    active_points: Option<i16>,
     path: Vec<Coord>,
+    bit_path: BitMap,
 }
 
 impl Path {
-    fn new(
-        from: TownID,
-        to: TownID,
-        ink_cost: u16,
-        active_points: Option<i16>,
-        path: Vec<Coord>,
-    ) -> Self {
-        Self {
-            from,
-            to,
-            ink_cost,
-            active_points,
-            path,
+    fn new(ink_cost: u16, path: Vec<Coord>, map_height: usize) -> Self {
+        let mut bit_path = BitMap::new(map_height);
+
+        for coordinate in path.iter() {
+            bit_path.set_one(coordinate);
         }
+
+        Self {
+            ink_cost,
+            path,
+            bit_path,
+        }
+    }
+
+    fn is_active(
+        &self,
+        from: &TownID,
+        to: &TownID,
+        active_connections: &[Vec<Option<i16>>],
+    ) -> bool {
+        active_connections[from.0][to.0].is_none()
+    }
+
+    fn active_points(
+        &self,
+        from: &TownID,
+        to: &TownID,
+        active_connections: &[Vec<Option<i16>>],
+    ) -> Option<i16> {
+        active_connections[from.0][to.0]
+    }
+
+    fn intersects_bitmap(&self, bit_path: &BitMap) -> bool {
+        self.bit_path.intersects(bit_path)
     }
 }
 
@@ -398,6 +450,8 @@ struct Game {
     active_connections: Vec<Vec<Option<i16>>>,
     enemy_tracks: Vec<Coord>,
     towns: Vec<Town>,
+    desired_connections: Vec<(TownID, TownID)>,
+    shortest_paths: Vec<Vec<Option<Path>>>,
 }
 
 impl Game {
@@ -430,22 +484,26 @@ impl Game {
             active_connections: Vec::new(),
             enemy_tracks: Vec::new(),
             towns: Vec::new(),
+            desired_connections: Vec::new(),
+            shortest_paths: Vec::new(),
         }
     }
 
     fn add_town_to_map(&mut self, town: &Town) {
         let region_id = self.map[town.coord].region_id;
 
-        self.map[town.coord].change_type(SquareType::Town(town.clone()));
+        self.map[town.coord].change_type(SquareType::Town(town.id));
 
         if let Some(region) = self.regions.get_mut(region_id) {
             region.instability = 4;
         }
     }
 
-    fn get_turn_info(&mut self, me: &Player, foe: &Player) {
+    fn get_turn_info(&mut self, me: &Player, foe: &Player) -> BitMap {
         let mut active_connections = vec![vec![None; self.towns.len()]; self.towns.len()];
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
+
+        let mut newly_inked_squares = BitMap::new(self.map.height());
         for y in 0..self.map.height() {
             for x in 0..self.map.width() {
                 let inputs = get_input_vector!();
@@ -455,7 +513,11 @@ impl Game {
                 let inked = parse_i16!(inputs[2]); // true if region is destroyed.
 
                 let coord = Coord { x, y };
+
                 if inked == 1 {
+                    if !matches!(&self.map[coord].square_type, SquareType::Inked) {
+                        newly_inked_squares.set_one(&coord);
+                    }
                     self.map[coord].change_type(SquareType::Inked);
                     continue;
                 }
@@ -507,6 +569,8 @@ impl Game {
         }
         self.active_connections = active_connections;
         self.enemy_tracks = enemy_tracks;
+
+        newly_inked_squares
     }
 
     fn get_towns(&mut self) {
@@ -515,14 +579,45 @@ impl Game {
             .map(|_| {
                 let town = Town::get(town_count);
                 self.add_town_to_map(&town);
+                let mut desired_connections = town
+                    .desired_connections
+                    .iter()
+                    .map(|to_id| (town.id, *to_id))
+                    .collect_vec();
+                self.desired_connections.append(&mut desired_connections);
                 town
             })
             .collect();
+
+        self.shortest_paths = vec![vec![None; town_count]; town_count]
     }
 
-    fn calculate_track_placement_actions(&self, all_paths: &[Path]) -> Vec<Action> {
+    fn find_shortest_paths_between_all_towns(&mut self) {
+        let a_star = AStar::new(&self.map);
+
+        for (from, to) in self.desired_connections.iter() {
+            self.shortest_paths[from.0][to.0] =
+                a_star.do_it(self.towns[from.0].coord, self.towns[to.0].coord);
+        }
+    }
+
+    fn recalculate_disrupted_paths(&mut self, newly_inked_squares: BitMap) {
+        let a_star = AStar::new(&self.map);
+
+        for (from, to) in self.desired_connections.iter() {
+            // if there was no possible path before, there can't be one now
+            if let Some(old_path) = &self.shortest_paths[from.0][to.0]
+                && old_path.intersects_bitmap(&newly_inked_squares)
+            {
+                self.shortest_paths[from.0][to.0] =
+                    a_star.do_it(self.towns[from.0].coord, self.towns[to.0].coord);
+            }
+        }
+    }
+
+    fn calculate_track_placement_actions(&self) -> Vec<Action> {
         let mut placement_coordinates = Vec::new();
-        let best_paths = self.choose_best_track_placement_paths(all_paths);
+        let best_paths = self.choose_best_track_placement_paths();
 
         let mut ink_budget = 3;
 
@@ -582,14 +677,8 @@ impl Game {
 
                 #[allow(clippy::collapsible_if)]
                 if connection.is_none() || connection.unwrap().is_negative() {
-                    if let Some((distance, path)) = a_star.do_it(town.coord, new_town.coord) {
-                        paths.push(Path::new(
-                            town.id,
-                            new_town.id,
-                            distance,
-                            self.active_connections[town.id.0][new_town.id.0],
-                            path,
-                        ))
+                    if let Some(path) = a_star.do_it(town.coord, new_town.coord) {
+                        paths.push(path)
                     }
                 }
             }
@@ -597,10 +686,14 @@ impl Game {
         paths
     }
 
-    fn choose_best_track_placement_paths(&self, paths: &[Path]) -> Vec<Vec<Coord>> {
-        paths
+    fn choose_best_track_placement_paths(&self) -> Vec<Vec<Coord>> {
+        self.desired_connections
             .iter()
-            .filter(|path| path.active_points.is_none())
+            .filter_map(|(from, to)| {
+                self.shortest_paths[from.0][to.0]
+                    .as_ref()
+                    .filter(|p| p.is_active(from, to, &self.active_connections))
+            })
             .sorted_by_key(|path| {
                 let mut new_map = self.map.clone();
 
@@ -648,7 +741,7 @@ impl Game {
         placements
     }
 
-    fn calculate_best_disruption(&self, paths: &[Path]) -> Option<Action> {
+    fn calculate_best_disruption(&self) -> Option<Action> {
         let regions_to_disrupt = self
             .regions
             .iter()
@@ -678,15 +771,26 @@ impl Game {
             return Some(Action::DisruptRegion(regions_to_disrupt[0].0));
         }
 
-        let paths_to_disrupt = paths
+        let paths_to_disrupt = self
+            .desired_connections
             .iter()
-            .filter(|path| {
-                path.active_points.is_some() && path.active_points.unwrap().is_negative()
+            .filter_map(|(from, to)| {
+                if let Some(p) = &self.shortest_paths[from.0][to.0] {
+                    if let Some(active_points) = p.active_points(from, to, &self.active_connections)
+                        && active_points.is_negative()
+                    {
+                        Some((active_points, p))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
             })
-            .sorted_by_key(|path| path.active_points.unwrap())
+            .sorted_by_key(|(points, _)| *points)
             .collect_vec();
 
-        for path in paths_to_disrupt {
+        for (_, path) in paths_to_disrupt {
             let mut best_disruption = (i16::MIN, None);
             for coordinates in path.path.iter() {
                 let region = &self.regions[self.map[*coordinates].region_id];
@@ -864,7 +968,7 @@ impl AStar {
         Self { map: a_star_map }
     }
 
-    fn do_it(&self, start: Coord, goal: Coord) -> Option<(u16, Vec<Coord>)> {
+    fn do_it(&self, start: Coord, goal: Coord) -> Option<Path> {
         let mut open_set = BinaryHeap::new();
         let mut map = self.map.clone();
         let start_state = AStarState::new(self.heuristic(&start, &goal), 0, 0, start, None, 0);
@@ -878,9 +982,10 @@ impl AStar {
                 continue;
             }
             if current_state.node == goal {
-                return Some((
+                return Some(Path::new(
                     current_state.g_score,
                     self.reconstruct_path(&map, current_state.node),
+                    self.map.height(),
                 ));
             }
 
@@ -967,7 +1072,7 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
             let mut foe_extra_score = 0;
 
             match &map[coord].square_type {
-                SquareType::Town(other_town) if town.is_desired_connection[other_town.id.0] => {
+                SquareType::Town(other_town_id) if town.is_desired_connection[other_town_id.0] => {
                     // eprintln!("Got from town {} to town {}, adding scores {} and {}", town.id.0, other_town.id.0, my_score, foe_score);
                     my_total_score += my_score;
                     foe_total_score += foe_score;
@@ -1015,6 +1120,7 @@ pub fn main() {
     let height = get_input!(i16);
     let mut game = Game::get_new(width, height);
     game.get_towns();
+    game.find_shortest_paths_between_all_towns();
 
     // game loop
     loop {
@@ -1024,19 +1130,17 @@ pub fn main() {
         me.update_score(my_score);
         foe.update_score(foe_score);
 
-        game.get_turn_info(&me, &foe);
+        let newly_inked_squares = game.get_turn_info(&me, &foe);
+        let duration_after_getting_turn_info = turn_start.elapsed().as_millis();
+        game.recalculate_disrupted_paths(newly_inked_squares);
 
         eprintln!(
             "Expected extra score at previous round: {:?}",
             calculate_expected_score(&game.map, &game.towns)
         );
 
-        // This includes finished paths. Can be used for disruption
-        let shortest_paths_between_towns = game.calculate_paths_between_towns();
-
-        let mut placement_moves =
-            game.calculate_track_placement_actions(&shortest_paths_between_towns);
-        let disruption_move = game.calculate_best_disruption(&shortest_paths_between_towns);
+        let mut placement_moves = game.calculate_track_placement_actions();
+        let disruption_move = game.calculate_best_disruption();
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
@@ -1059,7 +1163,11 @@ pub fn main() {
             .map(|action| action.to_string())
             .join(";");
 
-        eprintln!("Turn took {} ms", turn_start.elapsed().as_millis());
+        eprintln!(
+            "Turn took {} ms, out of which {} ms was getting turn info",
+            turn_start.elapsed().as_millis(),
+            duration_after_getting_turn_info
+        );
         println!("{}", actions_string);
     }
 }
