@@ -1,5 +1,4 @@
 #![allow(dead_code)]
-#![allow(unused_variables)]
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};
@@ -514,6 +513,12 @@ impl Game {
 
                 let coord = Coord { x, y };
 
+                let coord_region = self.map[coord].region_id;
+
+                if self.regions[coord_region].is_inkable() {
+                    self.regions[coord_region].instability = instability;
+                }
+
                 if inked == 1 {
                     if !matches!(&self.map[coord].square_type, SquareType::Inked) {
                         newly_inked_squares.set_one(&coord);
@@ -668,7 +673,7 @@ impl Game {
 
         let a_star = AStar::new(&self.map);
 
-        for (i, town) in self.towns.iter().enumerate() {
+        for town in self.towns.iter() {
             for desired_connection in town.desired_connections_iter() {
                 let new_town = &self.towns[desired_connection.0];
 
@@ -745,8 +750,8 @@ impl Game {
             .regions
             .iter()
             .enumerate()
-            .filter(|(region_id, region)| region.is_inkable())
-            .sorted_by_key(|(region_id, region)| {
+            .filter(|(_, region)| region.is_inkable())
+            .sorted_by_key(|(_, region)| {
                 let mut enemy_tracks_count = 0;
                 let mut score = 0;
                 for coord in region.coords.iter() {
