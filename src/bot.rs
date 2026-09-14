@@ -783,23 +783,6 @@ impl Game {
                 (-enemy_tracks_count, -region.instability, -score)
             })
             .collect_vec();
-    fn calculate_best_disruption(&self, paths: &[Path]) -> Option<Action> {
-        let regions_to_disrupt = self
-            .regions
-            .iter()
-            .enumerate()
-            .filter(|(region_id, region)| region.is_inkable())
-            .sorted_by_key(|(region_id, region)| {
-                let mut new_map = self.map.clone();
-
-                for coord in region.coords.iter() {
-                    new_map[*coord].square_type = SquareType::Inked;
-                }
-
-                let score = calculate_expected_score(&new_map, &self.towns);
-                (score.1 - score.0, -region.instability)
-            })
-            .collect_vec();
 
         if !regions_to_disrupt.is_empty() {
             return Some(Action::DisruptRegion(regions_to_disrupt[0].0));
@@ -1197,6 +1180,7 @@ pub fn main() {
 
     // game loop
     loop {
+        let turn_start = Instant::now();
         let my_score = get_input!(usize);
         let foe_score = get_input!(usize);
         me.update_score(my_score);
@@ -1205,8 +1189,6 @@ pub fn main() {
         let newly_inked_squares = game.get_turn_info(&me, &foe);
         let duration_after_getting_turn_info = turn_start.elapsed().as_millis();
         game.recalculate_disrupted_paths(newly_inked_squares);
-
-        let turn_start = Instant::now();
 
         // eprintln!(
         //     "Expected extra score at previous round: {:?}",
