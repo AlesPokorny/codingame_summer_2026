@@ -146,7 +146,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-        .to_owned();
+            .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -455,6 +455,13 @@ impl Game {
                 let inked = parse_i16!(inputs[2]); // true if region is destroyed.
 
                 let coord = Coord { x, y };
+
+                let coord_region = self.map[coord].region_id;
+
+                if self.regions[coord_region].is_inkable() {
+                    self.regions[coord_region].instability = instability;
+                }
+
                 if inked == 1 {
                     self.map[coord].change_type(SquareType::Inked);
                     continue;
@@ -662,26 +669,26 @@ impl Game {
     }
 
     fn calculate_best_disruption(&self, paths: &[Path]) -> Option<Action> {
-        let regions_to_disrupt = self
-            .regions
-            .iter()
-            .enumerate()
-            .filter(|(region_id, region)| region.is_inkable())
-            .sorted_by_key(|(region_id, region)| {
-                let mut new_map = self.map.clone();
+        // let regions_to_disrupt = self
+        //     .regions
+        //     .iter()
+        //     .enumerate()
+        //     .filter(|(region_id, region)| region.is_inkable())
+        //     .sorted_by_key(|(region_id, region)| {
+        //         let mut new_map = self.map.clone();
 
-                for coord in region.coords.iter() {
-                    new_map[*coord].square_type = SquareType::Inked;
-                }
+        //         for coord in region.coords.iter() {
+        //             new_map[*coord].square_type = SquareType::Inked;
+        //         }
 
-                let score = calculate_expected_score(&new_map, &self.towns);
-                (score.1 - score.0, -region.instability)
-            })
-            .collect_vec();
+        //         let score = calculate_expected_score(&new_map, &self.towns);
+        //         (score.1 - score.0, -region.instability)
+        //     })
+        //     .collect_vec();
 
-        if !regions_to_disrupt.is_empty() {
-            return Some(Action::DisruptRegion(regions_to_disrupt[0].0));
-        }
+        // if !regions_to_disrupt.is_empty() {
+        //     return Some(Action::DisruptRegion(regions_to_disrupt[0].0));
+        // }
 
         let paths_to_disrupt = paths
             .iter()
@@ -719,7 +726,7 @@ impl Game {
                 )
             }
         }
-
+        
         best_disruption.1
     }
 
@@ -1023,13 +1030,14 @@ pub fn main() {
 
     // game loop
     loop {
-        let turn_start = Instant::now();
         let my_score = get_input!(usize);
         let foe_score = get_input!(usize);
         me.update_score(my_score);
         foe.update_score(foe_score);
 
         game.get_turn_info(&me, &foe);
+
+        let turn_start = Instant::now();
 
         // eprintln!(
         //     "Expected extra score at previous round: {:?}",
