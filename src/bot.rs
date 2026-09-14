@@ -582,7 +582,7 @@ impl Game {
         let town_count = get_input!(usize);
         self.towns = (0..town_count)
             .map(|_| {
-                let town = Town::get(town_count);
+                let town = Town::get();
                 self.add_town_to_map(&town);
                 let mut desired_connections = town
                     .desired_connections_iter()
@@ -882,7 +882,7 @@ pub struct Town {
 }
 
 impl Town {
-    pub fn get(town_count: usize) -> Self {
+    pub fn get() -> Self {
         let inputs = get_input_vector!();
 
         let desired_connections_str = inputs[3].trim();
