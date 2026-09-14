@@ -47,7 +47,7 @@ macro_rules! get_input_vector {
     }};
 }
 
-enum Action {
+pub enum Action {
     PlaceTracks(Coord),
     AutoPlace(Coord, Coord),
     DisruptTracks(Coord),
@@ -56,7 +56,7 @@ enum Action {
 }
 
 impl Action {
-    fn placements_from_coordinate_vec(coordinates: Vec<Coord>) -> Vec<Self> {
+    pub fn placements_from_coordinate_vec(coordinates: Vec<Coord>) -> Vec<Self> {
         coordinates.into_iter().map(Self::PlaceTracks).collect_vec()
     }
 }
@@ -82,14 +82,14 @@ impl Display for Action {
 }
 
 #[derive(Eq, PartialEq, Clone, Copy)]
-enum PlayerType {
+pub enum PlayerType {
     Me,
     Foe,
     Neutral,
 }
 
 impl PlayerType {
-    fn as_points(&self) -> i16 {
+    pub fn as_points(&self) -> i16 {
         match self {
             Self::Foe => -1,
             Self::Neutral => 0,
@@ -98,14 +98,14 @@ impl PlayerType {
     }
 }
 
-struct Player {
+pub struct Player {
     id: i16,
     score: usize,
     player_type: PlayerType,
 }
 
 impl Player {
-    fn new(id: i16, score: usize, player_type: PlayerType) -> Self {
+    pub fn new(id: i16, score: usize, player_type: PlayerType) -> Self {
         Player {
             id,
             score,
@@ -113,7 +113,7 @@ impl Player {
         }
     }
 
-    fn update_score(&mut self, score: usize) {
+    pub fn update_score(&mut self, score: usize) {
         self.score = score;
     }
 }
@@ -121,7 +121,7 @@ impl Player {
 pub struct OutOfBoundsError;
 
 #[derive(Copy, Clone, Eq, PartialEq)]
-enum SquareType {
+pub enum SquareType {
     Plains,
     River,
     Mountains,
@@ -164,13 +164,13 @@ impl From<&String> for SquareType {
 }
 
 #[derive(Clone, Copy)]
-struct Square {
-    region_id: usize,
-    square_type: SquareType,
+pub struct Square {
+    pub region_id: usize,
+    pub square_type: SquareType,
 }
 
 impl Square {
-    fn get() -> Self {
+    pub fn get() -> Self {
         let square_inputs = get_input_vector!();
         Self {
             region_id: parse_usize!(square_inputs[0]),
@@ -178,15 +178,15 @@ impl Square {
         }
     }
 
-    fn change_type(&mut self, square_type: SquareType) {
+    pub fn change_type(&mut self, square_type: SquareType) {
         self.square_type = square_type;
     }
 
-    fn update_tracks(&mut self, owner: PlayerType) {
+    pub fn update_tracks(&mut self, owner: PlayerType) {
         self.square_type = SquareType::Tracks(owner);
     }
 
-    fn track_cost(&self) -> u16 {
+    pub fn track_cost(&self) -> u16 {
         match self.square_type {
             SquareType::Tracks(_) | SquareType::Town(_) => 0,
             SquareType::Plains => 1,
@@ -197,7 +197,7 @@ impl Square {
         }
     }
 
-    fn is_buildable_or_reusable(&self) -> bool {
+    pub fn is_buildable_or_reusable(&self) -> bool {
         matches!(
             self.square_type,
             SquareType::Plains
@@ -216,17 +216,17 @@ impl Display for Square {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
-struct Coord {
-    x: usize,
-    y: usize,
+pub struct Coord {
+    pub x: usize,
+    pub y: usize,
 }
 
 impl Coord {
-    fn new(x: usize, y: usize) -> Self {
+    pub fn new(x: usize, y: usize) -> Self {
         Self { x, y }
     }
 
-    fn from_numeric<T>(x: T, y: T, max_x: T, max_y: T) -> Result<Self, OutOfBoundsError>
+    pub fn from_numeric<T>(x: T, y: T, max_x: T, max_y: T) -> Result<Self, OutOfBoundsError>
     where
         T: PartialOrd + TryInto<usize> + From<u8>,
     {
@@ -242,14 +242,14 @@ impl Coord {
         Err(OutOfBoundsError)
     }
 
-    fn from_i16_unsafe(x: i16, y: i16) -> Self {
+    pub fn from_i16_unsafe(x: i16, y: i16) -> Self {
         Self {
             x: x as usize,
             y: y as usize,
         }
     }
 
-    fn distance(&self, other: &Coord) -> usize {
+    pub fn distance(&self, other: &Coord) -> usize {
         self.x.abs_diff(other.x) + self.y.abs_diff(other.y)
     }
 }
@@ -267,48 +267,48 @@ impl Debug for Coord {
 }
 
 #[derive(Clone)]
-struct Region {
+pub struct Region {
     coords: Vec<Coord>,
     instability: i16,
 }
 
 impl Region {
-    fn empty() -> Self {
+    pub fn empty() -> Self {
         Region {
             coords: Vec::new(),
             instability: 0,
         }
     }
 
-    fn new(coord: Coord) -> Self {
+    pub fn new(coord: Coord) -> Self {
         Region {
             coords: vec![coord],
             instability: 0,
         }
     }
 
-    fn add_coord(&mut self, coord: Coord) {
+    pub fn add_coord(&mut self, coord: Coord) {
         self.coords.push(coord);
     }
 
-    fn is_inkable(&self) -> bool {
+    pub fn is_inkable(&self) -> bool {
         self.instability < 4
     }
 }
 
 #[derive(Clone)]
-struct BitMap(Vec<u32>);
+pub struct BitMap(Vec<u32>);
 
 impl BitMap {
-    fn new(height: usize) -> Self {
+    pub fn new(height: usize) -> Self {
         Self(vec![0; height])
     }
 
-    fn get(&self, index: &Coord) -> bool {
+    pub fn get(&self, index: &Coord) -> bool {
         (self.0[index.y] & (1 << index.x)) != 0
     }
 
-    fn set(&mut self, index: &Coord, value: bool) {
+    pub fn set(&mut self, index: &Coord, value: bool) {
         if value {
             self.set_one(index)
         } else {
@@ -316,36 +316,36 @@ impl BitMap {
         }
     }
 
-    fn set_one(&mut self, index: &Coord) {
+    pub fn set_one(&mut self, index: &Coord) {
         self.0[index.y] |= 1 << index.x;
     }
 
-    fn set_zero(&mut self, index: &Coord) {
+    pub fn set_zero(&mut self, index: &Coord) {
         self.0[index.y] &= !(1 << index.x);
     }
 
-    fn intersects(&self, rhs: &BitMap) -> bool {
+    pub fn intersects(&self, rhs: &BitMap) -> bool {
         self.0.iter().zip(&rhs.0).map(|(x, y)| x & y).any(|x| x > 0)
     }
 }
 
 #[derive(Clone)]
-struct Map2D<T>(Vec<Vec<T>>);
+pub struct Map2D<T>(pub Vec<Vec<T>>);
 
 impl<T> Map2D<T> {
-    fn new(map: Vec<Vec<T>>) -> Self {
+    pub fn new(map: Vec<Vec<T>>) -> Self {
         Map2D(map)
     }
 
-    fn width(&self) -> usize {
+    pub fn width(&self) -> usize {
         self.0[0].len()
     }
 
-    fn height(&self) -> usize {
+    pub fn height(&self) -> usize {
         self.0.len()
     }
 
-    fn get_neighboring_coordinates(&self, coordinate: Coord) -> Vec<Coord> {
+    pub fn get_neighboring_coordinates(&self, coordinate: Coord) -> Vec<Coord> {
         let mut result: Vec<Coord> = Vec::with_capacity(4);
 
         let x = coordinate.x as i16;
@@ -364,7 +364,7 @@ impl<T> Map2D<T> {
         result
     }
 
-    fn get_neighboring_coordinates_and_values(&self, coordinate: Coord) -> Vec<(Coord, &T)> {
+    pub fn get_neighboring_coordinates_and_values(&self, coordinate: Coord) -> Vec<(Coord, &T)> {
         self.get_neighboring_coordinates(coordinate)
             .into_iter()
             .map(|coord| (coord, &self[coord]))
@@ -400,14 +400,14 @@ impl<T> FromIterator<Vec<T>> for Map2D<T> {
 }
 
 #[derive(Clone)]
-struct Path {
+pub struct Path {
     ink_cost: u16,
     path: Vec<Coord>,
     bit_path: BitMap,
 }
 
 impl Path {
-    fn new(ink_cost: u16, path: Vec<Coord>, map_height: usize) -> Self {
+    pub fn new(ink_cost: u16, path: Vec<Coord>, map_height: usize) -> Self {
         let mut bit_path = BitMap::new(map_height);
 
         for coordinate in path.iter() {
@@ -421,7 +421,7 @@ impl Path {
         }
     }
 
-    fn is_active(
+    pub fn is_active(
         &self,
         from: &TownID,
         to: &TownID,
@@ -430,7 +430,7 @@ impl Path {
         active_connections[from.0][to.0].is_none()
     }
 
-    fn active_points(
+    pub fn active_points(
         &self,
         from: &TownID,
         to: &TownID,
@@ -439,23 +439,23 @@ impl Path {
         active_connections[from.0][to.0]
     }
 
-    fn intersects_bitmap(&self, bit_path: &BitMap) -> bool {
+    pub fn intersects_bitmap(&self, bit_path: &BitMap) -> bool {
         self.bit_path.intersects(bit_path)
     }
 }
 
-struct Game {
-    map: Map2D<Square>,
-    regions: Vec<Region>,
-    active_connections: Vec<Vec<Option<i16>>>,
-    enemy_tracks: Vec<Coord>,
-    towns: Vec<Town>,
-    desired_connections: Vec<(TownID, TownID)>,
-    shortest_paths: Vec<Vec<Option<Path>>>,
+pub struct Game {
+    pub map: Map2D<Square>,
+    pub regions: Vec<Region>,
+    pub active_connections: Vec<Vec<Option<i16>>>,
+    pub enemy_tracks: Vec<Coord>,
+    pub towns: Vec<Town>,
+    pub desired_connections: Vec<(TownID, TownID)>,
+    pub shortest_paths: Vec<Vec<Option<Path>>>,
 }
 
 impl Game {
-    fn get_new(width: i16, height: i16) -> Self {
+    pub fn get_new(width: i16, height: i16) -> Self {
         let mut regions: Vec<Region> = Vec::with_capacity(40);
         let map = (0..height)
             .map(|y| {
@@ -489,7 +489,7 @@ impl Game {
         }
     }
 
-    fn add_town_to_map(&mut self, town: &Town) {
+    pub fn add_town_to_map(&mut self, town: &Town) {
         let region_id = self.map[town.coord].region_id;
 
         self.map[town.coord].change_type(SquareType::Town(town.id));
@@ -499,7 +499,7 @@ impl Game {
         }
     }
 
-    fn get_turn_info(&mut self, me: &Player, foe: &Player) -> BitMap {
+    pub fn get_turn_info(&mut self, me: &Player, foe: &Player) -> BitMap {
         let mut active_connections = vec![vec![None; self.towns.len()]; self.towns.len()];
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
 
@@ -573,7 +573,7 @@ impl Game {
         newly_inked_squares
     }
 
-    fn get_towns(&mut self) {
+    pub fn get_towns(&mut self) {
         let town_count = get_input!(usize);
         self.towns = (0..town_count)
             .map(|_| {
@@ -592,7 +592,7 @@ impl Game {
         self.shortest_paths = vec![vec![None; town_count]; town_count]
     }
 
-    fn find_shortest_paths_between_all_towns(&mut self) {
+    pub fn find_shortest_paths_between_all_towns(&mut self) {
         let a_star = AStar::new(&self.map);
 
         for (from, to) in self.desired_connections.iter() {
@@ -601,7 +601,7 @@ impl Game {
         }
     }
 
-    fn recalculate_disrupted_paths(&mut self, newly_inked_squares: BitMap) {
+    pub fn recalculate_disrupted_paths(&mut self, newly_inked_squares: BitMap) {
         let a_star = AStar::new(&self.map);
 
         for (from, to) in self.desired_connections.iter() {
@@ -615,7 +615,7 @@ impl Game {
         }
     }
 
-    fn calculate_track_placement_actions(&self) -> Vec<Action> {
+    pub fn calculate_track_placement_actions(&self) -> Vec<Action> {
         let mut placement_coordinates = Vec::new();
         let best_paths = self.choose_best_track_placement_paths();
 
@@ -664,7 +664,7 @@ impl Game {
         }
     }
 
-    fn calculate_paths_between_towns(&self) -> Vec<Path> {
+    pub fn calculate_paths_between_towns(&self) -> Vec<Path> {
         let mut paths: Vec<Path> = Vec::new();
 
         let a_star = AStar::new(&self.map);
@@ -686,7 +686,7 @@ impl Game {
         paths
     }
 
-    fn choose_best_track_placement_paths(&self) -> Vec<Vec<Coord>> {
+    pub fn choose_best_track_placement_paths(&self) -> Vec<Vec<Coord>> {
         self.desired_connections
             .iter()
             .filter_map(|(from, to)| {
@@ -713,7 +713,7 @@ impl Game {
             .collect_vec()
     }
 
-    fn calculate_placement_squares_from_path(
+    pub fn calculate_placement_squares_from_path(
         &self,
         path: &Vec<Coord>,
         ink_budget: &mut i16,
@@ -741,7 +741,7 @@ impl Game {
         placements
     }
 
-    fn calculate_best_disruption(&self) -> Option<Action> {
+    pub fn calculate_best_disruption(&self) -> Option<Action> {
         let regions_to_disrupt = self
             .regions
             .iter()
@@ -822,7 +822,7 @@ impl Game {
         best_disruption.1
     }
 
-    fn print_map(&self) {
+    pub fn print_map(&self) {
         for row in self.map.0.iter() {
             let mut row_s = "".to_owned();
             for square in row {
@@ -831,21 +831,56 @@ impl Game {
             eprintln!("{}", row_s);
         }
     }
+
+    pub fn print_game_for_testing(&self) {
+        eprintln!("{} {}", self.map.width(), self.map.height());
+        eprintln!("{}", self.regions.len());
+
+        for row in self.map.0.iter() {
+            let mut s = String::new();
+            for square in row.iter() {
+                let s_type = match square.square_type {
+                    SquareType::Plains => "P",
+                    SquareType::River => "R",
+                    SquareType::Mountains => "M",
+                    SquareType::Poi => "X",
+                    SquareType::Town(t) => &t.0.to_string(),
+                    SquareType::Inked => panic!(),
+                    SquareType::Tracks(_) => panic!(),
+                };
+
+                s += &format!("{}-{}", square.region_id, s_type)
+            }
+            s.pop();
+            eprintln!("{}", s);
+        }
+
+        eprintln!("---");
+
+        for town in self.towns.iter() {
+            let connections = town
+                .desired_connections
+                .iter()
+                .map(|id| id.0.to_string())
+                .join("-");
+            eprintln!("{},{},{}", town.id.0, town.coord, connections);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-struct TownID(usize);
+pub struct TownID(pub usize);
 
 #[derive(Clone)]
-struct Town {
-    id: TownID,
-    coord: Coord,
-    desired_connections: Vec<TownID>,
-    is_desired_connection: Vec<bool>,
+pub struct Town {
+    pub id: TownID,
+    pub coord: Coord,
+    pub desired_connections: Vec<TownID>,
+    pub is_desired_connection: Vec<bool>,
 }
 
 impl Town {
-    fn get(town_count: usize) -> Self {
+    pub fn get(town_count: usize) -> Self {
         let inputs = get_input_vector!();
 
         let desired_connections_str = inputs[3].trim();
@@ -884,7 +919,7 @@ impl PartialEq for Town {
 impl Eq for Town {}
 
 #[derive(PartialEq, Eq, Clone, Copy)]
-struct AStarState {
+pub struct AStarState {
     h_score: u16,
     g_score: u16,
     node_weight: u16,
@@ -894,7 +929,7 @@ struct AStarState {
 }
 
 impl AStarState {
-    fn new(
+    pub fn new(
         h_score: u16,
         g_score: u16,
         node_weight: u16,
@@ -912,7 +947,7 @@ impl AStarState {
         }
     }
 
-    fn f_score(&self) -> u16 {
+    pub fn f_score(&self) -> u16 {
         self.h_score + self.g_score
     }
 }
@@ -933,13 +968,13 @@ impl PartialOrd for AStarState {
     }
 }
 
-struct AStar {
+pub struct AStar {
     // None means it is not buildable (town, track, inked, fairies ate it, ...)
     map: Map2D<Option<AStarState>>,
 }
 
 impl AStar {
-    fn new(map: &Map2D<Square>) -> Self {
+    pub fn new(map: &Map2D<Square>) -> Self {
         let a_star_map = map
             .0
             .iter()
@@ -968,7 +1003,7 @@ impl AStar {
         Self { map: a_star_map }
     }
 
-    fn do_it(&self, start: Coord, goal: Coord) -> Option<Path> {
+    pub fn do_it(&self, start: Coord, goal: Coord) -> Option<Path> {
         let mut open_set = BinaryHeap::new();
         let mut map = self.map.clone();
         let start_state = AStarState::new(self.heuristic(&start, &goal), 0, 0, start, None, 0);
@@ -1013,11 +1048,11 @@ impl AStar {
         None
     }
 
-    fn heuristic(&self, start: &Coord, goal: &Coord) -> u16 {
+    pub fn heuristic(&self, start: &Coord, goal: &Coord) -> u16 {
         (start.x.abs_diff(goal.x) + start.y.abs_diff(goal.y)) as u16
     }
 
-    fn reconstruct_path(
+    pub fn reconstruct_path(
         &self,
         came_from: &Map2D<Option<AStarState>>,
         mut current: Coord,
