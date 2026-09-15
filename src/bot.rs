@@ -802,55 +802,8 @@ impl Game {
             return Some(Action::DisruptRegion(id));
         }
 
-        let paths_to_disrupt = self
-            .desired_connections
-            .iter()
-            .filter_map(|(from, to)| {
-                if let Some(p) = &self.shortest_paths[from.0][to.0] {
-                    if let Some(active_points) = p.active_points(from, to, &self.active_connections)
-                        && active_points.is_negative()
-                    {
-                        Some((active_points, p))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            })
-            .sorted_by_key(|(points, _)| *points)
-            .collect_vec();
-
-        for (_, path) in paths_to_disrupt {
-            let mut best_disruption = (i16::MIN, None);
-            for coordinates in path.path.iter() {
-                let region = &self.regions[self.map[*coordinates].region_id];
-                if region.is_inkable() && region.instability > best_disruption.0 {
-                    best_disruption = (
-                        region.instability,
-                        Some(Action::DisruptTracks(*coordinates)),
-                    )
-                }
-            }
-
-            if best_disruption.1.is_some() {
-                return best_disruption.1;
-            }
-        }
-
-        let mut best_disruption = (i16::MIN, None);
-
-        for coordinates in self.enemy_tracks.iter() {
-            let region = &self.regions[self.map[*coordinates].region_id];
-            if region.is_inkable() && region.instability > best_disruption.0 {
-                best_disruption = (
-                    region.instability,
-                    Some(Action::DisruptTracks(*coordinates)),
-                )
-            }
-        }
-
-        best_disruption.1
+        // If there is nothing inkable, the game should have ended
+        None
     }
 
     pub fn print_map(&self) {
