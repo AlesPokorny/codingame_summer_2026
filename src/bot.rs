@@ -637,7 +637,10 @@ impl Game {
             return Action::placements_from_coordinate_vec(placement_coordinates);
         }
 
-        eprintln!("I have {} ink left. Spending it on a tile, any tile...", ink_budget);
+        eprintln!(
+            "I have {} ink left. Spending it on a tile, any tile...",
+            ink_budget
+        );
         let mut fallback_map = self.map.clone();
 
         while ink_budget > 0 {
@@ -654,7 +657,7 @@ impl Game {
                     }
 
                     if square.track_cost() as i16 > ink_budget {
-                        continue
+                        continue;
                     }
 
                     let mut new_map = fallback_map.clone();
@@ -773,12 +776,30 @@ impl Game {
                 }
 
                 let score = calculate_expected_score(&new_map, &self.towns);
-                (score.1 as isize - score.0 as isize, -region.instability)
-            })
-            .collect_vec();
 
-        if !regions_to_disrupt.is_empty() {
-            return Some(Action::DisruptRegion(regions_to_disrupt[0].0));
+                let n_enemy_tracks = region
+                    .coords
+                    .iter()
+                    .filter(|coord| {
+                        matches!(
+                            self.map[*coord].square_type,
+                            SquareType::Tracks(PlayerType::Foe)
+                        )
+                    })
+                    .collect_vec()
+                    .len() as i16;
+
+                let total_score = score.1 as isize - score.0 as isize;
+                if score.1 > 0 {
+                    (total_score, -region.instability, -n_enemy_tracks)
+                } else {
+                    (total_score, -n_enemy_tracks, -region.instability)
+                }
+            })
+            .nth(0);
+
+        if let Some((id, _)) = regions_to_disrupt {
+            return Some(Action::DisruptRegion(id));
         }
 
         let paths_to_disrupt = self
@@ -1180,15 +1201,17 @@ pub fn main() {
         foe.update_score(foe_score);
 
         let newly_inked_squares = game.get_turn_info(&me, &foe);
-        eprintln!("Getting turn info took {} ms", turn_start.elapsed().as_millis());
-
+        eprintln!(
+            "Getting turn info took {} ms",
+            turn_start.elapsed().as_millis()
+        );
 
         let turn_start = Instant::now();
         game.recalculate_disrupted_paths(newly_inked_squares);
-        eprintln!("Recalculating cheapest paths took {} ms", turn_start.elapsed().as_millis());
-
-
-        
+        eprintln!(
+            "Recalculating cheapest paths took {} ms",
+            turn_start.elapsed().as_millis()
+        );
 
         // eprintln!(
         //     "Expected extra score at previous round: {:?}",
@@ -1197,11 +1220,17 @@ pub fn main() {
 
         let turn_start = Instant::now();
         let mut placement_moves = game.calculate_track_placement_actions();
-        eprintln!("Calculating placement moves took {} ms", turn_start.elapsed().as_millis());
+        eprintln!(
+            "Calculating placement moves took {} ms",
+            turn_start.elapsed().as_millis()
+        );
 
         let turn_start = Instant::now();
         let disruption_move = game.calculate_best_disruption();
-        eprintln!("Calculating disruption moves took {} ms", turn_start.elapsed().as_millis());
+        eprintln!(
+            "Calculating disruption moves took {} ms",
+            turn_start.elapsed().as_millis()
+        );
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
@@ -1223,7 +1252,6 @@ pub fn main() {
             .into_iter()
             .map(|action| action.to_string())
             .join(";");
-
 
         println!("{}", actions_string);
     }
