@@ -773,7 +773,7 @@ impl Game {
                 }
 
                 let score = calculate_expected_score(&new_map, &self.towns);
-                (score.1 - score.0, -region.instability)
+                (score.1 as isize - score.0 as isize, -region.instability)
             })
             .collect_vec();
 
