@@ -648,12 +648,16 @@ impl Game {
             let mut best_score = 0;
             let mut best_coordinate = None;
 
-            for x in 0..self.map.width() {
-                for y in 0..self.map.height() {
+            for (y, row) in fallback_map.0.iter().enumerate() {
+                for (x, square) in row.iter().enumerate() {
                     let new_coord = Coord::new(x, y);
-                    match fallback_map[new_coord].square_type {
+                    match square.square_type {
                         SquareType::Plains | SquareType::River | SquareType::Mountains => {}
                         _ => continue,
+                    }
+
+                    if square.track_cost() as i16 > remaining_inkpoints {
+                        continue
                     }
 
                     let mut new_map = fallback_map.clone();
@@ -1179,16 +1183,28 @@ pub fn main() {
         foe.update_score(foe_score);
 
         let newly_inked_squares = game.get_turn_info(&me, &foe);
-        let duration_after_getting_turn_info = turn_start.elapsed().as_millis();
+        eprintln!("Getting turn info took {} ms", turn_start.elapsed().as_millis());
+
+
+        let turn_start = Instant::now();
         game.recalculate_disrupted_paths(newly_inked_squares);
+        eprintln!("Recalculating cheapest paths took {} ms", turn_start.elapsed().as_millis());
+
+
+        
 
         // eprintln!(
         //     "Expected extra score at previous round: {:?}",
         //     calculate_expected_score(&game.map, &game.towns)
         // );
 
+        let turn_start = Instant::now();
         let mut placement_moves = game.calculate_track_placement_actions();
+        eprintln!("Calculating placement moves took {} ms", turn_start.elapsed().as_millis());
+
+        let turn_start = Instant::now();
         let disruption_move = game.calculate_best_disruption();
+        eprintln!("Calculating disruption moves took {} ms", turn_start.elapsed().as_millis());
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
@@ -1211,11 +1227,7 @@ pub fn main() {
             .map(|action| action.to_string())
             .join(";");
 
-        eprintln!(
-            "Turn took {} ms, out of which {} ms was getting turn info",
-            turn_start.elapsed().as_millis(),
-            duration_after_getting_turn_info
-        );
+
         println!("{}", actions_string);
     }
 }
