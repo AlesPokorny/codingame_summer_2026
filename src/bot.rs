@@ -633,17 +633,14 @@ impl Game {
             }
         }
 
-        if !placement_coordinates.is_empty() {
+        if ink_budget <= 0 {
             return Action::placements_from_coordinate_vec(placement_coordinates);
         }
 
-        eprintln!("Resorting to a tile, any tile...");
+        eprintln!("I have {} ink left. Spending it on a tile, any tile...", ink_budget);
         let mut fallback_map = self.map.clone();
 
-        let mut placement_coordinates = vec![];
-        let mut remaining_inkpoints = 3_i16;
-
-        while remaining_inkpoints > 0 {
+        while ink_budget > 0 {
             // Find the one track that will give you the highest score
             let mut best_score = 0;
             let mut best_coordinate = None;
@@ -656,7 +653,7 @@ impl Game {
                         _ => continue,
                     }
 
-                    if square.track_cost() as i16 > remaining_inkpoints {
+                    if square.track_cost() as i16 > ink_budget {
                         continue
                     }
 
@@ -665,7 +662,7 @@ impl Game {
                     let new_score = calculate_expected_score(&new_map, &self.towns);
 
                     if new_score.0 - new_score.1 > best_score
-                        && remaining_inkpoints - fallback_map[new_coord].track_cost() as i16 > 0
+                        && ink_budget - fallback_map[new_coord].track_cost() as i16 > 0
                     {
                         best_score = new_score.0 - new_score.1;
                         best_coordinate = Some(new_coord);
@@ -675,7 +672,7 @@ impl Game {
 
             if let Some(coordinate) = best_coordinate {
                 placement_coordinates.push(coordinate);
-                remaining_inkpoints -= fallback_map[coordinate].track_cost() as i16;
+                ink_budget -= fallback_map[coordinate].track_cost() as i16;
                 fallback_map[coordinate].square_type = SquareType::Tracks(PlayerType::Me);
             } else {
                 break;
