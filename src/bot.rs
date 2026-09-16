@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::BinaryHeap;
 use std::fmt::{Debug, Display};
 use std::io;
 use std::ops::{Index, IndexMut};
@@ -642,6 +642,9 @@ impl Game {
             ink_budget
         );
         let mut fallback_map = self.map.clone();
+        for coord in placement_coordinates.iter() {
+            fallback_map[*coord].square_type = SquareType::Tracks(PlayerType::Me);
+        }
 
         while ink_budget > 0 {
             // Find the one track that will give you the highest score
@@ -662,12 +665,13 @@ impl Game {
 
                     let mut new_map = fallback_map.clone();
                     new_map[new_coord].square_type = SquareType::Tracks(PlayerType::Me);
-                    let new_score = calculate_expected_score(&new_map, &self.towns);
+                    let new_score =
+                        calculate_expected_score(&new_map, &self.towns, &self.desired_connections);
 
-                    if new_score.0 - new_score.1 > best_score
+                    if new_score > best_score
                         && ink_budget - fallback_map[new_coord].track_cost() as i16 > 0
                     {
-                        best_score = new_score.0 - new_score.1;
+                        best_score = new_score;
                         best_coordinate = Some(new_coord);
                     }
                 }
@@ -722,13 +726,10 @@ impl Game {
                     new_map[*coord].square_type = SquareType::Tracks(PlayerType::Me);
                 }
 
-                let expected_score = calculate_expected_score(&new_map, &self.towns);
+                let expected_score =
+                    calculate_expected_score(&new_map, &self.towns, &self.desired_connections);
 
-                (
-                    path.path.len(),
-                    path.ink_cost,
-                    expected_score.1 - expected_score.0,
-                )
+                (path.path.len(), path.ink_cost, -expected_score)
             })
             .map(|path| path.path.clone())
             .collect_vec()
@@ -775,7 +776,8 @@ impl Game {
                     new_map[*coord].square_type = SquareType::Inked;
                 }
 
-                let score = calculate_expected_score(&new_map, &self.towns);
+                let score =
+                    calculate_expected_score(&new_map, &self.towns, &self.desired_connections);
 
                 let n_enemy_tracks = region
                     .coords
@@ -789,11 +791,10 @@ impl Game {
                     .collect_vec()
                     .len() as i16;
 
-                let total_score = score.1 as isize - score.0 as isize;
-                if score.1 > 0 {
-                    (total_score, -region.instability, -n_enemy_tracks)
+                if score == 0 {
+                    (-score, -region.instability, -n_enemy_tracks)
                 } else {
-                    (total_score, -n_enemy_tracks, -region.instability)
+                    (-score, -n_enemy_tracks, -region.instability)
                 }
             })
             .nth(0);
@@ -991,6 +992,34 @@ impl AStar {
         Self { map: a_star_map }
     }
 
+    pub fn new_for_tracks_only(map: &Map2D<Square>) -> Self {
+        let a_star_map = map
+            .0
+            .iter()
+            .enumerate()
+            .map(|(y, row)| {
+                row.iter()
+                    .enumerate()
+                    .map(|(x, square)| {
+                        if matches!(square.square_type, SquareType::Tracks(_)) {
+                            Some(AStarState::new(
+                                u16::MAX,
+                                u16::MAX,
+                                1,
+                                Coord::new(x, y),
+                                None,
+                                0,
+                            ))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+
+        Self { map: a_star_map }
+    }
     pub fn do_it(&self, start: Coord, goal: Coord) -> Option<Path> {
         let mut open_set = BinaryHeap::new();
         let mut map = self.map.clone();
@@ -1065,8 +1094,9 @@ impl AStar {
     }
 }
 
-fn calculate_path_points(path: &[Coord], map: &Map2D<Square>) -> i16 {
-    path.iter()
+fn calculate_path_points(path: &Path, map: &Map2D<Square>) -> i32 {
+    path.path
+        .iter()
         .map(|coordinate| match map[*coordinate].square_type {
             SquareType::Tracks(PlayerType::Foe) => -1,
             SquareType::Tracks(PlayerType::Neutral) => 0,
@@ -1076,59 +1106,21 @@ fn calculate_path_points(path: &[Coord], map: &Map2D<Square>) -> i16 {
         .sum()
 }
 
-fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usize) {
-    let mut my_total_score = 0;
-    let mut foe_total_score = 0;
+fn calculate_expected_score(
+    map: &Map2D<Square>,
+    towns: &[Town],
+    desired_connections: &Vec<(TownID, TownID)>,
+) -> i32 {
+    let a_star = AStar::new_for_tracks_only(map);
+    let mut points = 0;
 
-    for town in towns.iter() {
-        let mut queue = VecDeque::from([(town.coord, 0, 0)]);
-        let mut visited: Map2D<bool> = Map2D::new(vec![vec![false; map.width()]; map.height()]);
-
-        while let Some((coord, my_score, foe_score)) = queue.pop_front() {
-            if visited[coord] {
-                continue;
-            }
-
-            visited[coord] = true;
-
-            let mut my_extra_score = 0;
-            let mut foe_extra_score = 0;
-
-            match &map[coord].square_type {
-                SquareType::Town(other_town_id) if town.is_desired_connection(other_town_id) => {
-                    // eprintln!("Got from town {} to town {}, adding scores {} and {}", town.id.0, other_town.id.0, my_score, foe_score);
-                    my_total_score += my_score;
-                    foe_total_score += foe_score;
-                }
-                SquareType::Tracks(track) => match track {
-                    PlayerType::Me => my_extra_score = 1,
-                    PlayerType::Foe => foe_extra_score = 1,
-                    _ => {}
-                },
-                SquareType::Town(_) => {}
-                _ => continue,
-            }
-
-            for neighbor in map.get_neighboring_coordinates(coord) {
-                if visited[neighbor] {
-                    continue;
-                }
-
-                if map[neighbor].square_type == SquareType::Inked {
-                    // Technically redundant, but this is a good one for performance's sake.
-                    continue;
-                }
-
-                queue.push_back((
-                    neighbor,
-                    my_score + my_extra_score,
-                    foe_score + foe_extra_score,
-                ));
-            }
+    for (from, to) in desired_connections {
+        if let Some(path) = a_star.do_it(towns[from.0].coord, towns[to.0].coord) {
+            points += calculate_path_points(&path, map);
         }
     }
 
-    (my_total_score, foe_total_score)
+    points
 }
 
 /**
