@@ -296,39 +296,6 @@ impl Region {
 }
 
 #[derive(Clone)]
-pub struct BitMap(Vec<u32>);
-
-impl BitMap {
-    pub fn new(height: usize) -> Self {
-        Self(vec![0; height])
-    }
-
-    pub fn get(&self, index: &Coord) -> bool {
-        (self.0[index.y] & (1 << index.x)) != 0
-    }
-
-    pub fn set(&mut self, index: &Coord, value: bool) {
-        if value {
-            self.set_one(index)
-        } else {
-            self.set_zero(index)
-        }
-    }
-
-    pub fn set_one(&mut self, index: &Coord) {
-        self.0[index.y] |= 1 << index.x;
-    }
-
-    pub fn set_zero(&mut self, index: &Coord) {
-        self.0[index.y] &= !(1 << index.x);
-    }
-
-    pub fn intersects(&self, rhs: &BitMap) -> bool {
-        self.0.iter().zip(&rhs.0).map(|(x, y)| x & y).any(|x| x > 0)
-    }
-}
-
-#[derive(Clone)]
 pub struct Map2D<T>(pub Vec<Vec<T>>);
 
 impl<T> Map2D<T> {
@@ -402,22 +369,11 @@ impl<T> FromIterator<Vec<T>> for Map2D<T> {
 pub struct Path {
     ink_cost: u16,
     path: Vec<Coord>,
-    bit_path: BitMap,
 }
 
 impl Path {
-    pub fn new(ink_cost: u16, path: Vec<Coord>, map_height: usize) -> Self {
-        let mut bit_path = BitMap::new(map_height);
-
-        for coordinate in path.iter() {
-            bit_path.set_one(coordinate);
-        }
-
-        Self {
-            ink_cost,
-            path,
-            bit_path,
-        }
+    pub fn new(ink_cost: u16, path: Vec<Coord>) -> Self {
+        Self { ink_cost, path }
     }
 
     pub fn is_active(
@@ -436,10 +392,6 @@ impl Path {
         active_connections: &[Vec<Option<i16>>],
     ) -> Option<i16> {
         active_connections[from.0][to.0]
-    }
-
-    pub fn intersects_bitmap(&self, bit_path: &BitMap) -> bool {
-        self.bit_path.intersects(bit_path)
     }
 }
 
@@ -498,11 +450,10 @@ impl Game {
         }
     }
 
-    pub fn get_turn_info(&mut self, me: &Player, foe: &Player) -> BitMap {
+    pub fn get_turn_info(&mut self, me: &Player, foe: &Player) {
         let mut active_connections = vec![vec![None; self.towns.len()]; self.towns.len()];
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
 
-        let mut newly_inked_squares = BitMap::new(self.map.height());
         for y in 0..self.map.height() {
             for x in 0..self.map.width() {
                 let inputs = get_input_vector!();
@@ -520,9 +471,6 @@ impl Game {
                 }
 
                 if inked == 1 {
-                    if !matches!(&self.map[coord].square_type, SquareType::Inked) {
-                        newly_inked_squares.set_one(&coord);
-                    }
                     self.map[coord].change_type(SquareType::Inked);
                     continue;
                 }
@@ -574,8 +522,6 @@ impl Game {
         }
         self.active_connections = active_connections;
         self.enemy_tracks = enemy_tracks;
-
-        newly_inked_squares
     }
 
     pub fn get_towns(&mut self) {
@@ -602,20 +548,6 @@ impl Game {
         for (from, to) in self.desired_connections.iter() {
             self.shortest_paths[from.0][to.0] =
                 a_star.do_it(self.towns[from.0].coord, self.towns[to.0].coord);
-        }
-    }
-
-    pub fn recalculate_disrupted_paths(&mut self, newly_inked_squares: BitMap) {
-        let a_star = AStar::new(&self.map);
-
-        for (from, to) in self.desired_connections.iter() {
-            // if there was no possible path before, there can't be one now
-            if let Some(old_path) = &self.shortest_paths[from.0][to.0]
-                && old_path.intersects_bitmap(&newly_inked_squares)
-            {
-                self.shortest_paths[from.0][to.0] =
-                    a_star.do_it(self.towns[from.0].coord, self.towns[to.0].coord);
-            }
         }
     }
 
@@ -1037,7 +969,6 @@ impl AStar {
                 return Some(Path::new(
                     current_state.g_score,
                     self.reconstruct_path(&map, current_state.node),
-                    self.map.height(),
                 ));
             }
 
@@ -1135,7 +1066,6 @@ pub fn main() {
     let height = get_input!(i16);
     let mut game = Game::get_new(width, height);
     game.get_towns();
-    game.find_shortest_paths_between_all_towns();
 
     // game loop
     loop {
@@ -1145,14 +1075,15 @@ pub fn main() {
         me.update_score(my_score);
         foe.update_score(foe_score);
 
-        let newly_inked_squares = game.get_turn_info(&me, &foe);
+        game.get_turn_info(&me, &foe);
         eprintln!(
             "Getting turn info took {} ms",
             turn_start.elapsed().as_millis()
         );
 
         let turn_start = Instant::now();
-        game.recalculate_disrupted_paths(newly_inked_squares);
+        //This is so fast, might as well
+        game.find_shortest_paths_between_all_towns();
         eprintln!(
             "Recalculating cheapest paths took {} ms",
             turn_start.elapsed().as_millis()
