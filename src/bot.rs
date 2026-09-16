@@ -1012,6 +1012,11 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
     let mut foe_total_score = 0;
 
     for town in towns.iter() {
+        let n_desired_connections = town.desired_connections_iter().collect_vec().len();
+        if n_desired_connections == 0 {
+            continue;
+        }
+        let mut n_connections_found = 0;
         let mut queue = VecDeque::from([(town.coord, 0, 0)]);
         let mut visited: Map2D<bool> = Map2D::new(vec![vec![false; map.width()]; map.height()]);
 
@@ -1030,6 +1035,10 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
                     // eprintln!("Got from town {} to town {}, adding scores {} and {}", town.id.0, other_town.id.0, my_score, foe_score);
                     my_total_score += my_score;
                     foe_total_score += foe_score;
+                    n_connections_found += 1;
+                    if n_connections_found == n_desired_connections {
+                        break;
+                    }
                 }
                 SquareType::Tracks(track) => match track {
                     PlayerType::Me => my_extra_score = 1,
