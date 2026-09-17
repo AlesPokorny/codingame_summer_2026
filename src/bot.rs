@@ -878,7 +878,7 @@ impl Ord for AStarState {
         other
             .f_score()
             .cmp(&self.f_score())
-            .then_with(|| self.direction_score.cmp(&other.direction_score))
+            .then_with(|| other.direction_score.cmp(&self.direction_score))
     }
 }
 
