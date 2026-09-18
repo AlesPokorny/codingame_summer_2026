@@ -592,9 +592,8 @@ impl Game {
                         continue;
                     }
 
-                    let mut new_map = fallback_map.clone();
-                    new_map[new_coord].square_type = SquareType::Tracks(PlayerType::Me);
-                    let new_score = calculate_expected_score(&new_map, &self.towns);
+                    let new_score =
+                        calculate_expected_score(&fallback_map, &self.towns, Some(new_coord));
 
                     if new_score.0 - new_score.1 > best_score
                         && ink_budget - fallback_map[new_coord].track_cost() as i16 > 0
@@ -654,7 +653,7 @@ impl Game {
                     new_map[*coord].square_type = SquareType::Tracks(PlayerType::Me);
                 }
 
-                let expected_score = calculate_expected_score(&new_map, &self.towns);
+                let expected_score = calculate_expected_score(&new_map, &self.towns, None);
 
                 (
                     path.path.len(),
@@ -707,7 +706,7 @@ impl Game {
                     new_map[*coord].square_type = SquareType::Inked;
                 }
 
-                let score = calculate_expected_score(&new_map, &self.towns);
+                let score = calculate_expected_score(&new_map, &self.towns, None);
 
                 let n_enemy_tracks = region
                     .coords
@@ -1007,7 +1006,11 @@ fn calculate_path_points(path: &[Coord], map: &Map2D<Square>) -> i16 {
         .sum()
 }
 
-fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usize) {
+fn calculate_expected_score(
+    map: &Map2D<Square>,
+    towns: &[Town],
+    new_track: Option<Coord>,
+) -> (usize, usize) {
     let mut my_total_score = 0;
     let mut foe_total_score = 0;
 
@@ -1030,7 +1033,13 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
             let mut my_extra_score = 0;
             let mut foe_extra_score = 0;
 
-            match &map[coord].square_type {
+            let square_type = if new_track == Some(coord) {
+                SquareType::Tracks(PlayerType::Me)
+            } else {
+                map[coord].square_type
+            };
+
+            match &square_type {
                 SquareType::Town(other_town_id) if town.is_desired_connection(other_town_id) => {
                     // eprintln!("Got from town {} to town {}, adding scores {} and {}", town.id.0, other_town.id.0, my_score, foe_score);
                     my_total_score += my_score;
@@ -1054,7 +1063,10 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
                     continue;
                 }
 
-                if map[neighbor].square_type == SquareType::Inked {
+                if !matches!(
+                    map[neighbor].square_type,
+                    SquareType::Town(_) | SquareType::Tracks(_)
+                ) {
                     // Technically redundant, but this is a good one for performance's sake.
                     continue;
                 }
