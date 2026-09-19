@@ -1042,10 +1042,10 @@ fn calculate_expected_score(
     (my_total_score, foe_total_score)
 }
 
-const TURN_SIZE: usize = 4;
+const TURN_SIZE: usize = 5;
 const CHROMOSOME_SIZE: usize = TURN_SIZE * 3;
-const POPULATION_SIZE: usize = 20;
-const GENERATIONS: usize = 50;
+const POPULATION_SIZE: usize = 50;
+const GENERATIONS: usize = 100;
 
 type TrackArray = [Coord; CHROMOSOME_SIZE];
 
@@ -1110,7 +1110,7 @@ fn get_best_tracks_genetic_algorithm(
         population.push(new_chromosome);
     }
 
-    let mut best_of_the_best = ([default; CHROMOSOME_SIZE], 0);
+    let mut best_of_the_best = ([default; CHROMOSOME_SIZE], isize::MIN);
 
     while generation < GENERATIONS {
         if start_time.elapsed().as_millis() >= timeout_ms {
@@ -1118,8 +1118,8 @@ fn get_best_tracks_genetic_algorithm(
             break;
         }
 
-        let mut best = ([default; CHROMOSOME_SIZE], 0);
-        let mut second_best = ([default; CHROMOSOME_SIZE], 0);
+        let mut best = ([default; CHROMOSOME_SIZE], isize::MIN);
+        let mut second_best = ([default; CHROMOSOME_SIZE], isize::MIN);
 
         let fitnesses = population
             .iter()
@@ -1155,33 +1155,25 @@ fn get_best_tracks_genetic_algorithm(
         for _ in 0..(POPULATION_SIZE / 2 - 1_usize) {
             let cross_point = rng.sample(uniform_in_chromosome);
             let parent_1 = &fitnesses
-                .choose_weighted(
-                    &mut rng,
-                    |item| {
-                        if item.1 >= 0 {
-                            (item.1 + 1) as f64
-                        } else {
-                            1.0 / -item.1 as f64
-                        }
-                    },
-                )
+                .choose_weighted(&mut rng, |item| {
+                    if item.1 >= 0 {
+                        (item.1 + 1) as f64
+                    } else {
+                        1.0 / -item.1 as f64
+                    }
+                })
                 .unwrap();
             let parent_2 = &fitnesses
-                .choose_weighted(
-                    &mut rng,
-                    |item| {
-                        if item.1 >= 0 {
-                            (item.1 + 1) as f64
-                        } else {
-                            1.0 / -item.1 as f64
-                        }
-                    },
-                )
+                .choose_weighted(&mut rng, |item| {
+                    if item.1 >= 0 {
+                        (item.1 + 1) as f64
+                    } else {
+                        1.0 / -item.1 as f64
+                    }
+                })
                 .unwrap();
 
-            // if parent_1.0.len() < 8 || parent_2.0.len() < 8 {
-            //     eprintln!("{parent_1:?}, {parent_2:?}...");
-            // }
+            // eprintln!("{parent_1:?}, {parent_2:?}...");
 
             let mut new_chromosome_1 = [default; CHROMOSOME_SIZE];
             new_chromosome_1[0..cross_point].clone_from_slice(&parent_1.0[0..cross_point]);
