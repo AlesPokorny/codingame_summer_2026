@@ -145,7 +145,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-        .to_owned();
+            .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -551,7 +551,7 @@ impl Game {
         }
     }
 
-    pub fn calculate_track_placement_actions(&self) -> Vec<Action> {
+    pub fn calculate_track_placement_actions(&self, start_time: &Instant) -> Vec<Action> {
         let mut placement_coordinates = Vec::new();
         let best_paths = self.choose_best_track_placement_paths();
 
@@ -581,6 +581,11 @@ impl Game {
             let mut best_coordinate = None;
 
             for (y, row) in fallback_map.0.iter().enumerate() {
+                if start_time.elapsed().as_millis() > 40 {
+                    eprintln!("Out of time!");
+                    break;
+                }
+
                 for (x, square) in row.iter().enumerate() {
                     let new_coord = Coord::new(x, y);
                     match square.square_type {
@@ -693,21 +698,13 @@ impl Game {
         placements
     }
 
-    pub fn calculate_best_disruption(&self) -> Option<Action> {
+    pub fn calculate_best_disruption(&self, start_time: &Instant) -> Option<Action> {
         let regions_to_disrupt = self
             .regions
             .iter()
             .enumerate()
             .filter(|(_, region)| region.is_inkable())
-            .sorted_by_key(|(_, region)| {
-                let mut new_map = self.map.clone();
-
-                for coord in region.coords.iter() {
-                    new_map[*coord].square_type = SquareType::Inked;
-                }
-
-                let score = calculate_expected_score(&new_map, &self.towns, None);
-
+            .min_by_key(|(_, region)| {
                 let n_enemy_tracks = region
                     .coords
                     .iter()
@@ -720,14 +717,26 @@ impl Game {
                     .collect_vec()
                     .len() as i16;
 
-                let total_score = score.1 as isize - score.0 as isize;
-                if score.1 > 0 {
-                    (total_score, -region.instability, -n_enemy_tracks)
+                if start_time.elapsed().as_millis() > 10 {
+                    (isize::MAX, -region.instability, -n_enemy_tracks)
                 } else {
-                    (total_score, -n_enemy_tracks, -region.instability)
+                    let mut new_map = self.map.clone();
+
+                    for coord in region.coords.iter() {
+                        new_map[*coord].square_type = SquareType::Inked;
+                    }
+
+                    let score = calculate_expected_score(&new_map, &self.towns, None);
+
+                    let total_score = score.1 as isize - score.0 as isize;
+                    // TODO: Why are we comparing apples and oranges here?
+                    if score.1 > 0 {
+                        (total_score, -region.instability, -n_enemy_tracks)
+                    } else {
+                        (total_score, -n_enemy_tracks, -region.instability)
+                    }
                 }
-            })
-            .nth(0);
+            });
 
         if let Some((id, _)) = regions_to_disrupt {
             return Some(Action::DisruptRegion(id));
@@ -1124,14 +1133,14 @@ pub fn main() {
         // );
 
         let turn_start = Instant::now();
-        let mut placement_moves = game.calculate_track_placement_actions();
+        let mut placement_moves = game.calculate_track_placement_actions(&turn_start);
         eprintln!(
             "Calculating placement moves took {} ms",
             turn_start.elapsed().as_millis()
         );
 
         let turn_start = Instant::now();
-        let disruption_move = game.calculate_best_disruption();
+        let disruption_move = game.calculate_best_disruption(&turn_start);
         eprintln!(
             "Calculating disruption moves took {} ms",
             turn_start.elapsed().as_millis()
