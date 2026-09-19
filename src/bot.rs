@@ -406,6 +406,7 @@ impl Path {
 }
 
 pub struct Game {
+    pub turn: usize,
     pub map: Map2D<Square>,
     pub regions: Vec<Region>,
     pub active_connections: Vec<Vec<Option<i16>>>,
@@ -440,6 +441,7 @@ impl Game {
             .collect::<Map2D<Square>>();
 
         Game {
+            turn: 0,
             map,
             regions,
             active_connections: Vec::new(),
@@ -461,6 +463,8 @@ impl Game {
     }
 
     pub fn get_turn_info(&mut self, me: &Player, foe: &Player) {
+        self.turn += 1;
+
         let mut active_connections = vec![vec![None; self.towns.len()]; self.towns.len()];
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
 
@@ -576,11 +580,7 @@ impl Game {
             }
         }
 
-        let (best, _) = get_best_tracks_genetic_algorithm(
-            // turn: usize,
-            &all_inkable_coords,
-            self,
-        );
+        let (best, _) = get_best_tracks_genetic_algorithm(&all_inkable_coords, self);
 
         let mut ink_budget = 3;
         let placement_coordinates =
@@ -1042,10 +1042,10 @@ fn calculate_expected_score(
     (my_total_score, foe_total_score)
 }
 
-const TURN_SIZE: usize = 5;
-const CHROMOSOME_SIZE: usize = TURN_SIZE * 3;
+const TURN_COUNT: usize = 5;
+const CHROMOSOME_SIZE: usize = TURN_COUNT * 3;
 const POPULATION_SIZE: usize = 50;
-const GENERATIONS: usize = 100;
+const GENERATIONS: usize = 200;
 
 type TrackArray = [Coord; CHROMOSOME_SIZE];
 
@@ -1058,7 +1058,7 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game) -> isize {
 
     let mut result = 0_isize;
 
-    for _ in 0..TURN_SIZE {
+    for _ in 0..TURN_COUNT {
         let mut ink_budget = 3;
 
         let next_coordinates =
@@ -1078,7 +1078,6 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game) -> isize {
 }
 
 fn get_best_tracks_genetic_algorithm(
-    // turn: usize,
     all_inkable_coords: &[Coord],
     game: &Game,
 ) -> ((TrackArray, isize), Vec<(TrackArray, i32)>) {
@@ -1091,26 +1090,28 @@ fn get_best_tracks_genetic_algorithm(
         .collect_vec();
 
     let start_time = Instant::now();
-    let timeout_ms = 40;
+    let timeout_ms = if game.turn == 1 { 900 } else { 40 };
 
-    let mut rng = rand::rng();
+    let mut rng = StdRng::from_seed([42; 32]);
+
     let uniform_in_chromosome = rand::distr::Uniform::try_from(0..CHROMOSOME_SIZE).unwrap();
 
     let mut generation = 0;
     let mut population: Vec<TrackArray> = vec![];
 
     for _ in 0..POPULATION_SIZE {
+        let chosen_tracks = all_inkable_coords
+            .choose_multiple(&mut rng, CHROMOSOME_SIZE)
+            .cloned()
+            .collect_vec();
         let mut new_chromosome = [default; CHROMOSOME_SIZE];
-        // TODO: Is there a way to fill this up in one go?
-        // rand::random_iter().take(CHROMOSOME_SIZE).collect()
-        for gene in 0..CHROMOSOME_SIZE {
-            new_chromosome[gene] = *all_inkable_coords.iter().choose(&mut rng).unwrap();
-        }
+        new_chromosome.clone_from_slice(&chosen_tracks);
 
         population.push(new_chromosome);
     }
 
     let mut best_of_the_best = ([default; CHROMOSOME_SIZE], isize::MIN);
+    let default_score = evaluate_chromosome(&best_of_the_best.0, game);
 
     while generation < GENERATIONS {
         if start_time.elapsed().as_millis() >= timeout_ms {
@@ -1125,7 +1126,7 @@ fn get_best_tracks_genetic_algorithm(
             .iter()
             .map(|chromosome| {
                 // eprintln!("{:?}", chromosome.len());
-                let fitness = evaluate_chromosome(chromosome, game);
+                let fitness = evaluate_chromosome(chromosome, game) - default_score;
 
                 if fitness > best.1 {
                     second_best = best;
@@ -1151,6 +1152,14 @@ fn get_best_tracks_genetic_algorithm(
         population.push(best.0);
         population.push(second_best.0);
         population.push(best_of_the_best.0);
+
+        // If we want to weight by 'item.1 as usize + offset'
+        // let min_score = fitnesses.iter().map(|(_, fitness)| *fitness).min().unwrap();
+        // let offset = if min_score >= 0 {
+        //     1
+        // } else {
+        //     1 - min_score
+        // } as usize;
 
         for _ in 0..(POPULATION_SIZE / 2 - 1_usize) {
             let cross_point = rng.sample(uniform_in_chromosome);

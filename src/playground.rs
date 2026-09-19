@@ -94,6 +94,7 @@ mod tests {
             .collect_vec();
 
         Game {
+            turn: 0,
             map: Map2D(map),
             regions,
             active_connections,
