@@ -414,6 +414,7 @@ pub struct Game {
     pub towns: Vec<Town>,
     pub desired_connections: Vec<(TownID, TownID)>,
     pub shortest_paths: Vec<Vec<Option<Path>>>,
+    pub current_best_population: Vec<(TrackArray, isize)>,
 }
 
 impl Game {
@@ -449,6 +450,7 @@ impl Game {
             towns: Vec::new(),
             desired_connections: Vec::new(),
             shortest_paths: Vec::new(),
+            current_best_population: Vec::new(),
         }
     }
 
@@ -463,6 +465,7 @@ impl Game {
     }
 
     pub fn get_turn_info(&mut self, me: &Player, foe: &Player) {
+        // TODO: cull self.current_best_population and then choose the best half!
         self.turn += 1;
 
         let mut active_connections = vec![vec![None; self.towns.len()]; self.towns.len()];
@@ -565,7 +568,7 @@ impl Game {
         }
     }
 
-    pub fn calculate_track_placement_actions(&self, _start_time: &Instant) -> Vec<Action> {
+    pub fn calculate_track_placement_actions(&mut self, _start_time: &Instant) -> Vec<Action> {
         let mut all_inkable_coords = vec![];
 
         for y in 0..self.map.height() {
@@ -580,7 +583,8 @@ impl Game {
             }
         }
 
-        let (best, _) = get_best_tracks_genetic_algorithm(&all_inkable_coords, self);
+        let (best, best_population) = get_best_tracks_genetic_algorithm(&all_inkable_coords, self);
+        self.current_best_population = best_population;
 
         let mut ink_budget = 3;
         let placement_coordinates =
@@ -1042,21 +1046,20 @@ fn calculate_expected_score(
     (my_total_score, foe_total_score)
 }
 
-const TURN_COUNT: usize = 5;
-const CHROMOSOME_SIZE: usize = TURN_COUNT * 3;
-const POPULATION_SIZE: usize = 50;
-const GENERATIONS: usize = 200;
+const TURN_COUNT: usize = 4;
+const CHROMOSOME_SIZE: usize = 3 * TURN_COUNT;
+const POPULATION_SIZE: usize = 80;
+const GENERATIONS: usize = 100;
 
 type TrackArray = [Coord; CHROMOSOME_SIZE];
 
-fn evaluate_chromosome(track_array: &TrackArray, game: &Game) -> isize {
-    let mut new_map = game.map.clone();
-
+fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Square>) -> isize {
     // TODO: rewrite calculate_placement_squares_from_pathto avoid this
     //  and the grossness of the remove below.
     let mut track_vector = track_array.to_vec();
 
     let mut result = 0_isize;
+    let mut original_squares = Vec::with_capacity(3 * TURN_COUNT);
 
     for _ in 0..TURN_COUNT {
         let mut ink_budget = 3;
@@ -1065,13 +1068,19 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game) -> isize {
             game.calculate_placement_squares_from_path(&track_vector, &mut ink_budget);
 
         for coord in next_coordinates.iter() {
-            new_map[*coord].update_tracks(PlayerType::Me);
+            original_squares.push((*coord, map[*coord]));
+
+            map[*coord].update_tracks(PlayerType::Me);
             track_vector.remove(track_vector.iter().position(|&x| x == *coord).unwrap());
         }
 
         let (my_total_score, foe_total_score) =
-            calculate_expected_score(&new_map, &game.towns, None);
+            calculate_expected_score(&map, &game.towns, None);
         result += my_total_score as isize - foe_total_score as isize;
+    }
+
+    for (coord, original_square) in original_squares.iter().rev() { // In case we have repeats
+        map[*coord] = *original_square;
     }
 
     result
@@ -1080,14 +1089,13 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game) -> isize {
 fn get_best_tracks_genetic_algorithm(
     all_inkable_coords: &[Coord],
     game: &Game,
-) -> ((TrackArray, isize), Vec<(TrackArray, i32)>) {
+) -> ((TrackArray, isize), Vec<(TrackArray, isize)>) {
+    let mut map_copy = game.map.clone(); // This is the only time we're going to clone this!
+
     let default = all_inkable_coords[0];
     eprintln!("Default coordinate is: {:?}", default);
 
-    // TODO: What is this result again? Is it the saved population?
-    let result: Vec<(TrackArray, i32)> = (0..CHROMOSOME_SIZE)
-        .map(|_| ([default; CHROMOSOME_SIZE], -1))
-        .collect_vec();
+    let mut best_population_scored: Vec<(TrackArray, isize)> = vec![];
 
     let start_time = Instant::now();
     let timeout_ms = if game.turn == 1 { 900 } else { 40 };
@@ -1110,23 +1118,26 @@ fn get_best_tracks_genetic_algorithm(
         population.push(new_chromosome);
     }
 
-    let mut best_of_the_best = ([default; CHROMOSOME_SIZE], isize::MIN);
-    let default_score = evaluate_chromosome(&best_of_the_best.0, game);
+    let nothing_move = [default; CHROMOSOME_SIZE];
+    let default_score = evaluate_chromosome(&nothing_move, game, &mut map_copy);
+    eprintln!("Comparing to default score of {default_score} over {TURN_COUNT} turns");
 
-    while generation < GENERATIONS {
+    let mut best_of_the_best = (nothing_move, 0);
+
+    while game.turn == 1 || generation < GENERATIONS {
         if start_time.elapsed().as_millis() >= timeout_ms {
             eprintln!("Timeout at generation {generation}!");
             break;
         }
 
-        let mut best = ([default; CHROMOSOME_SIZE], isize::MIN);
-        let mut second_best = ([default; CHROMOSOME_SIZE], isize::MIN);
+        let mut best = ([default; CHROMOSOME_SIZE], 0);
+        let mut second_best = ([default; CHROMOSOME_SIZE], 0);
 
-        let fitnesses = population
+        best_population_scored = population
             .iter()
             .map(|chromosome| {
                 // eprintln!("{:?}", chromosome.len());
-                let fitness = evaluate_chromosome(chromosome, game) - default_score;
+                let fitness = evaluate_chromosome(chromosome, game, &mut map_copy) - default_score;
 
                 if fitness > best.1 {
                     second_best = best;
@@ -1143,7 +1154,7 @@ fn get_best_tracks_genetic_algorithm(
         generation += 1;
 
         if best.1 > best_of_the_best.1 {
-            // eprintln!("Generation {generation} has best solution {:?}", best_of_the_best.1);
+            eprintln!("Well, shit, I actually found a good chromosome! ({best:?})");
             best_of_the_best = best;
         }
 
@@ -1154,32 +1165,20 @@ fn get_best_tracks_genetic_algorithm(
         population.push(best_of_the_best.0);
 
         // If we want to weight by 'item.1 as usize + offset'
-        // let min_score = fitnesses.iter().map(|(_, fitness)| *fitness).min().unwrap();
-        // let offset = if min_score >= 0 {
-        //     1
-        // } else {
-        //     1 - min_score
-        // } as usize;
+        let min_score = best_population_scored.iter().map(|(_, fitness)| *fitness).min().unwrap();
+        let offset = if min_score >= 0 {
+            1
+        } else {
+            1 - min_score
+        } as usize;
 
         for _ in 0..(POPULATION_SIZE / 2 - 1_usize) {
             let cross_point = rng.sample(uniform_in_chromosome);
-            let parent_1 = &fitnesses
-                .choose_weighted(&mut rng, |item| {
-                    if item.1 >= 0 {
-                        (item.1 + 1) as f64
-                    } else {
-                        1.0 / -item.1 as f64
-                    }
-                })
+            let parent_1 = &best_population_scored
+                .choose_weighted(&mut rng, |item| item.1 as usize + offset)
                 .unwrap();
-            let parent_2 = &fitnesses
-                .choose_weighted(&mut rng, |item| {
-                    if item.1 >= 0 {
-                        (item.1 + 1) as f64
-                    } else {
-                        1.0 / -item.1 as f64
-                    }
-                })
+            let parent_2 = &best_population_scored
+                .choose_weighted(&mut rng, |item| item.1 as usize + offset)
                 .unwrap();
 
             // eprintln!("{parent_1:?}, {parent_2:?}...");
@@ -1206,10 +1205,11 @@ fn get_best_tracks_genetic_algorithm(
     }
 
     eprintln!(
-        "Solution with {} after {} generations is the winner!",
+        "Solution score with {} after {} generations is the winner!",
         best_of_the_best.1, generation
     );
-    (best_of_the_best, result)
+    eprintln!("Solution is {:?}", best_of_the_best.0);
+    (best_of_the_best, best_population_scored)
 }
 
 /**
@@ -1247,7 +1247,7 @@ pub fn main() {
 
         // eprintln!(
         //     "Expected extra score at previous round: {:?}",
-        //     calculate_expected_score(&game.map, &game.towns)
+        //     calculate_expected_score(&game.map, &game.towns, None)
         // );
 
         let mut placement_moves = game.calculate_track_placement_actions(&real_turn_start);
