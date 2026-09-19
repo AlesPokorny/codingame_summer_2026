@@ -471,6 +471,8 @@ impl Game {
         let mut active_connections = vec![vec![None; self.towns.len()]; self.towns.len()];
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
 
+        let mut dummy_coord = Coord { x: 0, y: 0 };
+
         for y in 0..self.map.height() {
             for x in 0..self.map.width() {
                 let inputs = get_input_vector!();
@@ -490,6 +492,8 @@ impl Game {
                 if inked == 1 {
                     self.map[coord].change_type(SquareType::Inked);
                     continue;
+                } else {
+                    dummy_coord = coord;
                 }
 
                 if tracks_owner == -1 {
@@ -539,6 +543,39 @@ impl Game {
         }
         self.active_connections = active_connections;
         self.enemy_tracks = enemy_tracks;
+
+        let mut updated_population = vec![];
+
+        for (chromosome, score) in &self.current_best_population {
+            let mut chromosome_modified = *chromosome;
+            let mut is_valid = true;
+
+            for (i, coord) in chromosome.iter().enumerate() {
+                match self.map[coord].square_type {
+                    SquareType::Inked | SquareType::Tracks(PlayerType::Foe) => {
+                        is_valid = false;
+                        break;
+                    }
+                    SquareType::Tracks(PlayerType::Me)
+                    | SquareType::Tracks(PlayerType::Neutral) => {
+                        chromosome_modified[i] = dummy_coord;
+                    }
+                    SquareType::Plains
+                    | SquareType::River
+                    | SquareType::Mountains
+                    | SquareType::Poi => {}
+                    SquareType::Town(_) => panic!("Town should not be in chromosome"),
+                }
+            }
+
+            if !is_valid {
+                continue;
+            }
+
+            updated_population.push((chromosome_modified, *score));
+        }
+
+        self.current_best_population = updated_population;
     }
 
     pub fn get_towns(&mut self) {
@@ -583,7 +620,21 @@ impl Game {
             }
         }
 
-        let (best, best_population) = get_best_tracks_genetic_algorithm(&all_inkable_coords, self);
+        // TODO: This should probably be the greedy one...
+        if all_inkable_coords.len() < CHROMOSOME_SIZE {
+            return vec![];
+        }
+
+        let starter_population = self
+            .current_best_population
+            .iter()
+            .sorted_by_key(|(_, fitness)| -*fitness)
+            .take(POPULATION_SIZE / 2)
+            .map(|(chromosome, _)| *chromosome)
+            .collect();
+
+        let (best, best_population) =
+            get_best_tracks_genetic_algorithm(&all_inkable_coords, self, starter_population);
         self.current_best_population = best_population;
 
         let mut ink_budget = 3;
@@ -1054,7 +1105,7 @@ const GENERATIONS: usize = 100;
 type TrackArray = [Coord; CHROMOSOME_SIZE];
 
 fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Square>) -> isize {
-    // TODO: rewrite calculate_placement_squares_from_pathto avoid this
+    // TODO: rewrite calculate_placement_squares_from_path to avoid this
     //  and the grossness of the remove below.
     let mut track_vector = track_array.to_vec();
 
@@ -1074,12 +1125,12 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
             track_vector.remove(track_vector.iter().position(|&x| x == *coord).unwrap());
         }
 
-        let (my_total_score, foe_total_score) =
-            calculate_expected_score(&map, &game.towns, None);
+        let (my_total_score, foe_total_score) = calculate_expected_score(map, &game.towns, None);
         result += my_total_score as isize - foe_total_score as isize;
     }
 
-    for (coord, original_square) in original_squares.iter().rev() { // In case we have repeats
+    for (coord, original_square) in original_squares.iter().rev() {
+        // In case we have repeats
         map[*coord] = *original_square;
     }
 
@@ -1089,6 +1140,7 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
 fn get_best_tracks_genetic_algorithm(
     all_inkable_coords: &[Coord],
     game: &Game,
+    best_old_population: Vec<TrackArray>,
 ) -> ((TrackArray, isize), Vec<(TrackArray, isize)>) {
     let mut map_copy = game.map.clone(); // This is the only time we're going to clone this!
 
@@ -1105,16 +1157,13 @@ fn get_best_tracks_genetic_algorithm(
     let uniform_in_chromosome = rand::distr::Uniform::try_from(0..CHROMOSOME_SIZE).unwrap();
 
     let mut generation = 0;
-    let mut population: Vec<TrackArray> = vec![];
+    let mut population = best_old_population;
 
-    for _ in 0..POPULATION_SIZE {
-        let chosen_tracks = all_inkable_coords
-            .choose_multiple(&mut rng, CHROMOSOME_SIZE)
-            .cloned()
-            .collect_vec();
-        let mut new_chromosome = [default; CHROMOSOME_SIZE];
-        new_chromosome.clone_from_slice(&chosen_tracks);
+    let existing_size = population.len();
 
+    for _ in existing_size..POPULATION_SIZE {
+        let new_chromosome: [Coord; CHROMOSOME_SIZE] =
+            all_inkable_coords.choose_multiple_array(&mut rng).unwrap();
         population.push(new_chromosome);
     }
 
@@ -1165,12 +1214,12 @@ fn get_best_tracks_genetic_algorithm(
         population.push(best_of_the_best.0);
 
         // If we want to weight by 'item.1 as usize + offset'
-        let min_score = best_population_scored.iter().map(|(_, fitness)| *fitness).min().unwrap();
-        let offset = if min_score >= 0 {
-            1
-        } else {
-            1 - min_score
-        } as usize;
+        let min_score = best_population_scored
+            .iter()
+            .map(|(_, fitness)| *fitness)
+            .min()
+            .unwrap();
+        let offset = if min_score >= 0 { 1 } else { 1 - min_score } as usize;
 
         for _ in 0..(POPULATION_SIZE / 2 - 1_usize) {
             let cross_point = rng.sample(uniform_in_chromosome);
