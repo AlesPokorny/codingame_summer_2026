@@ -7,6 +7,9 @@ use std::io;
 use std::ops::{Index, IndexMut};
 use std::time::Instant;
 
+use rand::prelude::*;
+use rand::seq::IteratorRandom;
+
 use itertools::Itertools;
 
 macro_rules! parse_type {
@@ -194,6 +197,13 @@ impl Square {
             SquareType::Poi => 3,
             _ => u16::MAX,
         }
+    }
+
+    pub fn is_buildable(&self) -> bool {
+        matches!(
+            self.square_type,
+            SquareType::Plains | SquareType::River | SquareType::Mountains | SquareType::Poi
+        )
     }
 
     pub fn is_buildable_or_reusable(&self) -> bool {
@@ -551,72 +561,30 @@ impl Game {
         }
     }
 
-    pub fn calculate_track_placement_actions(&self, start_time: &Instant) -> Vec<Action> {
-        let mut placement_coordinates = Vec::new();
-        let best_paths = self.choose_best_track_placement_paths();
+    pub fn calculate_track_placement_actions(&self, _start_time: &Instant) -> Vec<Action> {
+        let mut all_inkable_coords = vec![];
+
+        for y in 0..self.map.height() {
+            for x in 0..self.map.width() {
+                let coord = Coord::new(x, y);
+
+                if !self.map[coord].is_buildable() {
+                    continue;
+                }
+
+                all_inkable_coords.push(coord);
+            }
+        }
+
+        let (best, _) = get_best_tracks_genetic_algorithm(
+            // turn: usize,
+            &all_inkable_coords,
+            self,
+        );
 
         let mut ink_budget = 3;
-
-        for path in best_paths {
-            placement_coordinates
-                .append(&mut self.calculate_placement_squares_from_path(&path, &mut ink_budget));
-            if ink_budget <= 0 {
-                break;
-            }
-        }
-
-        if ink_budget <= 0 {
-            return Action::placements_from_coordinate_vec(placement_coordinates);
-        }
-
-        eprintln!(
-            "I have {} ink left. Spending it on a tile, any tile...",
-            ink_budget
-        );
-        let mut fallback_map = self.map.clone();
-
-        while ink_budget > 0 {
-            // Find the one track that will give you the highest score
-            let mut best_score = 0;
-            let mut best_coordinate = None;
-
-            for (y, row) in fallback_map.0.iter().enumerate() {
-                if start_time.elapsed().as_millis() > 40 {
-                    eprintln!("Out of time!");
-                    break;
-                }
-
-                for (x, square) in row.iter().enumerate() {
-                    let new_coord = Coord::new(x, y);
-                    match square.square_type {
-                        SquareType::Plains | SquareType::River | SquareType::Mountains => {}
-                        _ => continue,
-                    }
-
-                    if square.track_cost() as i16 > ink_budget {
-                        continue;
-                    }
-
-                    let new_score =
-                        calculate_expected_score(&fallback_map, &self.towns, Some(new_coord));
-
-                    if new_score.0 - new_score.1 > best_score
-                        && ink_budget - fallback_map[new_coord].track_cost() as i16 > 0
-                    {
-                        best_score = new_score.0 - new_score.1;
-                        best_coordinate = Some(new_coord);
-                    }
-                }
-            }
-
-            if let Some(coordinate) = best_coordinate {
-                placement_coordinates.push(coordinate);
-                ink_budget -= fallback_map[coordinate].track_cost() as i16;
-                fallback_map[coordinate].square_type = SquareType::Tracks(PlayerType::Me);
-            } else {
-                break;
-            }
-        }
+        let placement_coordinates =
+            self.calculate_placement_squares_from_path(&best.0, &mut ink_budget);
 
         Action::placements_from_coordinate_vec(placement_coordinates)
     }
@@ -643,36 +611,9 @@ impl Game {
         paths
     }
 
-    pub fn choose_best_track_placement_paths(&self) -> Vec<Vec<Coord>> {
-        self.desired_connections
-            .iter()
-            .filter_map(|(from, to)| {
-                self.shortest_paths[from.0][to.0]
-                    .as_ref()
-                    .filter(|p| p.is_active(from, to, &self.active_connections))
-            })
-            .sorted_by_key(|path| {
-                let mut new_map = self.map.clone();
-
-                for coord in &path.path {
-                    new_map[*coord].square_type = SquareType::Tracks(PlayerType::Me);
-                }
-
-                let expected_score = calculate_expected_score(&new_map, &self.towns, None);
-
-                (
-                    path.path.len(),
-                    path.ink_cost,
-                    expected_score.1 - expected_score.0,
-                )
-            })
-            .map(|path| path.path.clone())
-            .collect_vec()
-    }
-
     pub fn calculate_placement_squares_from_path(
         &self,
-        path: &Vec<Coord>,
+        path: &[Coord],
         ink_budget: &mut i16,
     ) -> Vec<Coord> {
         let mut placements: Vec<Coord> = Vec::with_capacity(3);
@@ -681,7 +622,9 @@ impl Game {
             let square = &self.map[coordinate];
             match square.square_type {
                 SquareType::Tracks(_) | SquareType::Town(_) => continue,
-                SquareType::Inked => panic!("Cant place on destroyed square. How did we get here?"),
+                SquareType::Inked => {
+                    panic!("Can't place on destroyed square. How did we get here?")
+                }
                 _ => {}
             }
             let track_cost = square.track_cost() as i16;
@@ -1097,6 +1040,159 @@ fn calculate_expected_score(
     }
 
     (my_total_score, foe_total_score)
+}
+
+const TURN_SIZE: usize = 4;
+const CHROMOSOME_SIZE: usize = TURN_SIZE * 3;
+const POPULATION_SIZE: usize = 20;
+const GENERATIONS: usize = 50;
+
+type TrackArray = [Coord; CHROMOSOME_SIZE];
+
+fn evaluate_chromosome(track_array: &TrackArray, game: &Game) -> isize {
+    let mut new_map = game.map.clone();
+
+    // TODO: rewrite calculate_placement_squares_from_pathto avoid this
+    //  and the grossness of the remove below.
+    let mut track_vector = track_array.to_vec();
+
+    let mut result = 0_isize;
+
+    for _ in 0..TURN_SIZE {
+        let mut ink_budget = 3;
+
+        let next_coordinates =
+            game.calculate_placement_squares_from_path(&track_vector, &mut ink_budget);
+
+        for coord in next_coordinates.iter() {
+            new_map[*coord].update_tracks(PlayerType::Me);
+            track_vector.remove(track_vector.iter().position(|&x| x == *coord).unwrap());
+        }
+
+        let (my_total_score, foe_total_score) =
+            calculate_expected_score(&new_map, &game.towns, None);
+        result += my_total_score as isize - foe_total_score as isize;
+    }
+
+    result
+}
+
+fn get_best_tracks_genetic_algorithm(
+    // turn: usize,
+    all_inkable_coords: &[Coord],
+    game: &Game,
+) -> ((TrackArray, isize), Vec<(TrackArray, i32)>) {
+    let default = all_inkable_coords[0];
+    eprintln!("Default coordinate is: {:?}", default);
+
+    // TODO: What is this result again? Is it the saved population?
+    let result: Vec<(TrackArray, i32)> = (0..CHROMOSOME_SIZE)
+        .map(|_| ([default; CHROMOSOME_SIZE], -1))
+        .collect_vec();
+
+    let start_time = Instant::now();
+    let timeout_ms = 40;
+
+    let mut rng = rand::rng();
+    let uniform_in_chromosome = rand::distr::Uniform::try_from(0..CHROMOSOME_SIZE).unwrap();
+
+    let mut generation = 0;
+    let mut population: Vec<TrackArray> = vec![];
+
+    for _ in 0..POPULATION_SIZE {
+        let mut new_chromosome = [default; CHROMOSOME_SIZE];
+        // TODO: Is there a way to fill this up in one go?
+        // rand::random_iter().take(CHROMOSOME_SIZE).collect()
+        for gene in 0..CHROMOSOME_SIZE {
+            new_chromosome[gene] = *all_inkable_coords.iter().choose(&mut rng).unwrap();
+        }
+
+        population.push(new_chromosome);
+    }
+
+    let mut best_of_the_best = ([default; CHROMOSOME_SIZE], 0);
+
+    while generation < GENERATIONS {
+        if start_time.elapsed().as_millis() >= timeout_ms {
+            eprintln!("Timeout at generation {generation}!");
+            break;
+        }
+
+        let mut best = ([default; CHROMOSOME_SIZE], 0);
+        let mut second_best = ([default; CHROMOSOME_SIZE], 0);
+
+        let fitnesses = population
+            .iter()
+            .map(|chromosome| {
+                // eprintln!("{:?}", chromosome.len());
+                let fitness = evaluate_chromosome(chromosome, game);
+
+                if fitness > best.1 {
+                    second_best = best;
+                    best = (*chromosome, fitness);
+                } else if fitness > second_best.1 {
+                    second_best = (*chromosome, fitness);
+                }
+
+                (*chromosome, fitness)
+            })
+            .collect_vec();
+
+        // eprintln!("Generation {generation} has best solution {:?}", best.1);
+        generation += 1;
+
+        if best.1 > best_of_the_best.1 {
+            // eprintln!("Generation {generation} has best solution {:?}", best_of_the_best.1);
+            best_of_the_best = best;
+        }
+
+        population.clear();
+
+        population.push(best.0);
+        population.push(second_best.0);
+        population.push(best_of_the_best.0);
+
+        let min_score = fitnesses.iter().map(|(_, f)| f).min().unwrap();
+
+        for _ in 0..(POPULATION_SIZE / 2 - 1_usize) {
+            let cross_point = rng.sample(uniform_in_chromosome);
+            let parent_1 = &fitnesses
+                .choose_weighted(&mut rng, |item| (item.1 - min_score + 1) as usize)
+                .unwrap();
+            let parent_2 = &fitnesses
+                .choose_weighted(&mut rng, |item| (item.1 - min_score + 1) as usize)
+                .unwrap();
+
+            // if parent_1.0.len() < 8 || parent_2.0.len() < 8 {
+            //     eprintln!("{parent_1:?}, {parent_2:?}...");
+            // }
+
+            let mut new_chromosome_1 = [default; CHROMOSOME_SIZE];
+            new_chromosome_1[0..cross_point].clone_from_slice(&parent_1.0[0..cross_point]);
+            new_chromosome_1[cross_point..CHROMOSOME_SIZE]
+                .clone_from_slice(&parent_2.0[cross_point..CHROMOSOME_SIZE]);
+
+            let mut new_chromosome_2 = [default; CHROMOSOME_SIZE];
+            new_chromosome_2[0..cross_point].clone_from_slice(&parent_2.0[0..cross_point]);
+            new_chromosome_2[cross_point..CHROMOSOME_SIZE]
+                .clone_from_slice(&parent_1.0[cross_point..CHROMOSOME_SIZE]);
+
+            let mutation_point = uniform_in_chromosome.sample(&mut rng);
+            new_chromosome_1[mutation_point] = *all_inkable_coords.iter().choose(&mut rng).unwrap();
+
+            let mutation_point = uniform_in_chromosome.sample(&mut rng);
+            new_chromosome_2[mutation_point] = *all_inkable_coords.iter().choose(&mut rng).unwrap();
+
+            population.push(new_chromosome_1);
+            population.push(new_chromosome_2);
+        }
+    }
+
+    eprintln!(
+        "Solution with {} after {} generations is the winner!",
+        best_of_the_best.1, generation
+    );
+    (best_of_the_best, result)
 }
 
 /**
