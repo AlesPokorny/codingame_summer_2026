@@ -145,7 +145,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-            .to_owned();
+        .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -699,46 +699,53 @@ impl Game {
     }
 
     pub fn calculate_best_disruption(&self, start_time: &Instant) -> Option<Action> {
-        let regions_to_disrupt = self
-            .regions
-            .iter()
-            .enumerate()
-            .filter(|(_, region)| region.is_inkable())
-            .min_by_key(|(_, region)| {
-                let n_enemy_tracks = region
-                    .coords
-                    .iter()
-                    .filter(|coord| {
-                        matches!(
-                            self.map[*coord].square_type,
-                            SquareType::Tracks(PlayerType::Foe)
-                        )
-                    })
-                    .collect_vec()
-                    .len() as i16;
+        let mut best_ranking = (isize::MAX, i16::MAX, i16::MAX);
+        let mut best_region_id = None;
 
-                if start_time.elapsed().as_millis() > 10 {
-                    (isize::MAX, -region.instability, -n_enemy_tracks)
-                } else {
-                    let mut new_map = self.map.clone();
+        for (region_id, region) in self.regions.iter().enumerate() {
+            if !region.is_inkable() {
+                continue;
+            }
 
-                    for coord in region.coords.iter() {
-                        new_map[*coord].square_type = SquareType::Inked;
-                    }
+            let n_enemy_tracks = region
+                .coords
+                .iter()
+                .filter(|coord| {
+                    matches!(
+                        self.map[*coord].square_type,
+                        SquareType::Tracks(PlayerType::Foe)
+                    )
+                })
+                .collect_vec()
+                .len() as i16;
 
-                    let score = calculate_expected_score(&new_map, &self.towns, None);
+            if start_time.elapsed().as_millis() > 46 {
+                break;
+            }
 
-                    let total_score = score.1 as isize - score.0 as isize;
-                    // TODO: Why are we comparing apples and oranges here?
-                    if score.1 > 0 {
-                        (total_score, -region.instability, -n_enemy_tracks)
-                    } else {
-                        (total_score, -n_enemy_tracks, -region.instability)
-                    }
-                }
-            });
+            let mut new_map = self.map.clone();
 
-        if let Some((id, _)) = regions_to_disrupt {
+            for coord in region.coords.iter() {
+                new_map[*coord].square_type = SquareType::Inked;
+            }
+
+            let score = calculate_expected_score(&new_map, &self.towns, None);
+
+            let total_score = score.1 as isize - score.0 as isize;
+
+            let new_ranking = if score.1 > 0 {
+                (total_score, -region.instability, -n_enemy_tracks)
+            } else {
+                (total_score, -n_enemy_tracks, -region.instability)
+            };
+
+            if new_ranking < best_ranking {
+                best_ranking = new_ranking;
+                best_region_id = Some(region_id);
+            }
+        }
+
+        if let Some(id) = best_region_id {
             return Some(Action::DisruptRegion(id));
         }
 
@@ -1119,31 +1126,29 @@ pub fn main() {
             turn_start.elapsed().as_millis()
         );
 
-        let turn_start = Instant::now();
-        //This is so fast, might as well
+        let real_turn_start = Instant::now();
+        // This is so fast, might as well
         game.find_shortest_paths_between_all_towns();
-        eprintln!(
-            "Recalculating cheapest paths took {} ms",
-            turn_start.elapsed().as_millis()
-        );
+        let shorest_paths_end = real_turn_start.elapsed().as_millis();
+        eprintln!("Recalculating cheapest paths took {} ms", shorest_paths_end,);
 
         // eprintln!(
         //     "Expected extra score at previous round: {:?}",
         //     calculate_expected_score(&game.map, &game.towns)
         // );
 
-        let turn_start = Instant::now();
-        let mut placement_moves = game.calculate_track_placement_actions(&turn_start);
+        let mut placement_moves = game.calculate_track_placement_actions(&real_turn_start);
+        let placement_moves_end = real_turn_start.elapsed().as_millis();
         eprintln!(
             "Calculating placement moves took {} ms",
-            turn_start.elapsed().as_millis()
+            placement_moves_end - shorest_paths_end,
         );
 
-        let turn_start = Instant::now();
-        let disruption_move = game.calculate_best_disruption(&turn_start);
+        let disruption_move = game.calculate_best_disruption(&real_turn_start);
+        let disruption_moves_end = real_turn_start.elapsed().as_millis();
         eprintln!(
             "Calculating disruption moves took {} ms",
-            turn_start.elapsed().as_millis()
+            disruption_moves_end - placement_moves_end,
         );
 
         // Write an action using println!("message...");
