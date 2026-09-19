@@ -1152,15 +1152,31 @@ fn get_best_tracks_genetic_algorithm(
         population.push(second_best.0);
         population.push(best_of_the_best.0);
 
-        let min_score = fitnesses.iter().map(|(_, f)| f).min().unwrap();
-
         for _ in 0..(POPULATION_SIZE / 2 - 1_usize) {
             let cross_point = rng.sample(uniform_in_chromosome);
             let parent_1 = &fitnesses
-                .choose_weighted(&mut rng, |item| (item.1 - min_score + 1) as usize)
+                .choose_weighted(
+                    &mut rng,
+                    |item| {
+                        if item.1 >= 0 {
+                            (item.1 + 1) as f64
+                        } else {
+                            1.0 / -item.1 as f64
+                        }
+                    },
+                )
                 .unwrap();
             let parent_2 = &fitnesses
-                .choose_weighted(&mut rng, |item| (item.1 - min_score + 1) as usize)
+                .choose_weighted(
+                    &mut rng,
+                    |item| {
+                        if item.1 >= 0 {
+                            (item.1 + 1) as f64
+                        } else {
+                            1.0 / -item.1 as f64
+                        }
+                    },
+                )
                 .unwrap();
 
             // if parent_1.0.len() < 8 || parent_2.0.len() < 8 {
