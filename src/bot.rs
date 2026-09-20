@@ -306,21 +306,16 @@ impl Region {
 }
 
 #[derive(Clone)]
-pub struct Map2D<T>(pub Vec<Vec<T>>);
+pub struct Map2D<T> {
+    pub map: [[T; 30]; 20],
+    pub width: usize,
+    pub height: usize,
+}
 
 impl<T> Map2D<T> {
-    pub fn new(map: Vec<Vec<T>>) -> Self {
-        Map2D(map)
+    pub fn new(map: [[T; 30]; 20], width: usize, height: usize) -> Self {
+        Map2D { map, width, height }
     }
-
-    pub fn width(&self) -> usize {
-        self.0[0].len()
-    }
-
-    pub fn height(&self) -> usize {
-        self.0.len()
-    }
-
     pub fn get_neighboring_coordinates(&self, coordinate: Coord) -> Vec<Coord> {
         let mut result: Vec<Coord> = Vec::with_capacity(4);
 
@@ -332,7 +327,7 @@ impl<T> Map2D<T> {
             let new_y = y + dy;
 
             if let Ok(neighboring_coord) =
-                Coord::from_numeric(new_x, new_y, self.width() as i16, self.height() as i16)
+                Coord::from_numeric(new_x, new_y, self.width as i16, self.height as i16)
             {
                 result.push(neighboring_coord);
             }
@@ -352,26 +347,20 @@ impl<T> Index<Coord> for Map2D<T> {
     type Output = T;
 
     fn index(&self, index: Coord) -> &Self::Output {
-        &self.0[index.y][index.x]
+        &self.map[index.y][index.x]
     }
 }
 
 impl<T> Index<&Coord> for Map2D<T> {
     type Output = T;
     fn index(&self, index: &Coord) -> &Self::Output {
-        &self.0[index.y][index.x]
+        &self.map[index.y][index.x]
     }
 }
 
 impl<T> IndexMut<Coord> for Map2D<T> {
     fn index_mut(&mut self, index: Coord) -> &mut Self::Output {
-        &mut self.0[index.y][index.x]
-    }
-}
-
-impl<T> FromIterator<Vec<T>> for Map2D<T> {
-    fn from_iter<I: IntoIterator<Item = Vec<T>>>(iter: I) -> Self {
-        Map2D(iter.into_iter().collect())
+        &mut self.map[index.y][index.x]
     }
 }
 
@@ -431,30 +420,31 @@ pub struct Game {
 impl Game {
     pub fn get_new(width: i16, height: i16) -> Self {
         let mut regions: Vec<Region> = Vec::with_capacity(40);
-        let map = (0..height)
-            .map(|y| {
-                (0..width)
-                    .map(|x| {
-                        let square = Square::get();
-                        match regions.get_mut(square.region_id) {
-                            Some(region) => region.add_coord(Coord::from_i16_unsafe(x, y)),
-                            None => {
-                                let mut region_extender =
-                                    vec![Region::empty(); square.region_id - regions.len()];
-                                region_extender.push(Region::new(Coord::from_i16_unsafe(x, y)));
+        let mut map = [[Square {
+            square_type: SquareType::Inked,
+            region_id: 0,
+        }; 30]; 20];
 
-                                regions.append(&mut region_extender);
-                            }
-                        }
-                        square
-                    })
-                    .collect::<Vec<Square>>()
-            })
-            .collect::<Map2D<Square>>();
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let square = Square::get();
+                match regions.get_mut(square.region_id) {
+                    Some(region) => region.add_coord(Coord { x, y }),
+                    None => {
+                        let mut region_extender =
+                            vec![Region::empty(); square.region_id - regions.len()];
+                        region_extender.push(Region::new(Coord { x, y }));
+
+                        regions.append(&mut region_extender);
+                    }
+                }
+                map[y][x] = square;
+            }
+        }
 
         Game {
             turn: 0,
-            map,
+            map: Map2D::new(map, width as usize, height as usize),
             regions,
             active_connections: Vec::new(),
             enemy_tracks: Vec::new(),
@@ -484,8 +474,8 @@ impl Game {
 
         let mut dummy_coord = Coord { x: 0, y: 0 };
 
-        for y in 0..self.map.height() {
-            for x in 0..self.map.width() {
+        for y in 0..self.map.height {
+            for x in 0..self.map.width {
                 let inputs = get_input_vector!();
                 let tracks_owner = parse_i16!(inputs[0]);
 
@@ -619,8 +609,8 @@ impl Game {
     pub fn calculate_track_placement_actions(&mut self, _start_time: &Instant) -> Vec<Action> {
         let mut all_inkable_coords = vec![];
 
-        for y in 0..self.map.height() {
-            for x in 0..self.map.width() {
+        for y in 0..self.map.height {
+            for x in 0..self.map.width {
                 let coord = Coord::new(x, y);
 
                 if !self.map[coord].is_buildable() {
@@ -632,7 +622,7 @@ impl Game {
         }
 
         let mut close_to_best: Map2D<bool> =
-            Map2D::new(vec![vec![false; self.map.width()]; self.map.height()]);
+            Map2D::new([[false; 30]; 20], self.map.width, self.map.height);
         for from_paths in self.shortest_paths.iter() {
             for to_path in from_paths {
                 if let Some(path) = to_path {
@@ -654,8 +644,8 @@ impl Game {
                             if let Ok(close_coord) = Coord::from_numeric(
                                 new_x,
                                 new_y,
-                                self.map.width() as i16,
-                                self.map.height() as i16,
+                                self.map.width as i16,
+                                self.map.height as i16,
                             ) {
                                 close_to_best[close_coord] = true;
                             }
@@ -822,7 +812,7 @@ impl Game {
     }
 
     pub fn print_map(&self) {
-        for row in self.map.0.iter() {
+        for row in self.map.map.iter() {
             let mut row_s = "".to_owned();
             for square in row {
                 row_s += square.to_string().as_str();
@@ -832,10 +822,10 @@ impl Game {
     }
 
     pub fn print_game_for_testing(&self) {
-        eprintln!("{} {}", self.map.width(), self.map.height());
+        eprintln!("{} {}", self.map.width, self.map.height);
         eprintln!("{}", self.regions.len());
 
-        for row in self.map.0.iter() {
+        for row in self.map.map.iter() {
             let mut s = String::new();
             for square in row.iter() {
                 let s_type = match square.square_type {
@@ -978,30 +968,25 @@ pub struct AStar {
 
 impl AStar {
     pub fn new(map: &Map2D<Square>) -> Self {
-        let a_star_map = map
-            .0
-            .iter()
-            .enumerate()
-            .map(|(y, row)| {
-                row.iter()
-                    .enumerate()
-                    .map(|(x, square)| {
-                        if square.is_buildable_or_reusable() {
-                            Some(AStarState::new(
-                                u16::MAX,
-                                u16::MAX,
-                                square.track_cost(),
-                                Coord::new(x, y),
-                                None,
-                                0,
-                            ))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
+        let mut a_star_map = Map2D::new([[None; 30]; 20], map.width, map.height);
+
+        for (y, row) in map.map.iter().enumerate() {
+            for (x, square) in row.iter().enumerate() {
+                let coord = Coord::new(x, y);
+                a_star_map[coord] = if square.is_buildable_or_reusable() {
+                    Some(AStarState::new(
+                        u16::MAX,
+                        u16::MAX,
+                        square.track_cost(),
+                        Coord::new(x, y),
+                        None,
+                        0,
+                    ))
+                } else {
+                    None
+                }
+            }
+        }
 
         Self { map: a_star_map }
     }
@@ -1105,7 +1090,7 @@ fn calculate_expected_score(
         }
         let mut n_connections_found = 0;
         let mut queue = VecDeque::from([(town.coord, 0, 0)]);
-        let mut visited: Map2D<bool> = Map2D::new(vec![vec![false; map.width()]; map.height()]);
+        let mut visited: Map2D<bool> = Map2D::new([[false; 30]; 20], map.width, map.height);
 
         while let Some((coord, my_score, foe_score)) = queue.pop_front() {
             if visited[coord] {
@@ -1288,11 +1273,6 @@ fn get_best_tracks_genetic_algorithm(
             best_of_the_best = best;
         }
 
-        if start_time.elapsed().as_millis() >= timeout_ms {
-            eprintln!("Timeout at generation {generation}!");
-            break;
-        }
-
         population.clear();
 
         population.push(best.0);
@@ -1321,7 +1301,6 @@ fn get_best_tracks_genetic_algorithm(
             let mut new_chromosome_1 = parent_1.0;
             new_chromosome_1[cross_point..CHROMOSOME_SIZE]
                 .copy_from_slice(&parent_2.0[cross_point..CHROMOSOME_SIZE]);
-            
 
             let mut new_chromosome_2 = parent_2.0;
             new_chromosome_2[cross_point..CHROMOSOME_SIZE]
