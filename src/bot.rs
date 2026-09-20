@@ -403,6 +403,17 @@ impl Path {
     ) -> Option<i16> {
         active_connections[from.0][to.0]
     }
+
+    pub fn into_chromosome(&self) -> TrackArray {
+        let mut chromosome = [self.path[0]; CHROMOSOME_SIZE];
+        let valid_mod = self.path.len() - 2;
+        for i in 0..CHROMOSOME_SIZE {
+            // Gotta skip the towns...
+            chromosome[i] = self.path[1 + i % valid_mod];
+        }
+
+        chromosome
+    }
 }
 
 pub struct Game {
@@ -620,11 +631,6 @@ impl Game {
             }
         }
 
-        // TODO: This should probably be the greedy one...
-        if all_inkable_coords.len() < CHROMOSOME_SIZE {
-            return vec![];
-        }
-
         let mut close_to_best: Map2D<bool> =
             Map2D::new(vec![vec![false; self.map.width()]; self.map.height()]);
         for from_paths in self.shortest_paths.iter() {
@@ -665,13 +671,27 @@ impl Game {
             .cloned()
             .collect_vec();
 
-        let starter_population = self
+        // TODO: This should probably be the greedy one...
+        //  Or change the no-repeats selection to mod-repeat too.
+        if useful_coordinates.len() < CHROMOSOME_SIZE {
+            return vec![];
+        }
+
+        let mut starter_population = self
             .current_best_population
             .iter()
             .sorted_by_key(|(_, fitness)| -*fitness)
             .take(POPULATION_SIZE / 2)
             .map(|(chromosome, _)| *chromosome)
-            .collect();
+            .collect_vec();
+
+        for from_paths in self.shortest_paths.iter() {
+            for to_path in from_paths {
+                if let Some(path) = to_path {
+                    starter_population.push(path.into_chromosome());
+                }
+            }
+        }
 
         let (best, best_population) =
             get_best_tracks_genetic_algorithm(&useful_coordinates, self, starter_population);
@@ -772,7 +792,8 @@ impl Game {
 
             let score = calculate_expected_score(&map_copy, &self.towns, None);
 
-            for (coord, original_square) in original_squares.iter().rev() { // In case we have repeats
+            for (coord, original_square) in original_squares.iter().rev() {
+                // In case we have repeats
                 map_copy[*coord] = *original_square;
             }
 
@@ -1209,9 +1230,13 @@ fn get_best_tracks_genetic_algorithm(
     let existing_size = population.len();
 
     for _ in existing_size..POPULATION_SIZE {
-        let new_chromosome: [Coord; CHROMOSOME_SIZE] =
-            all_inkable_coords.choose_multiple_array(&mut rng).unwrap();
-        population.push(new_chromosome);
+        let new_chromosome_option: Option<[Coord; CHROMOSOME_SIZE]> =
+            all_inkable_coords.choose_multiple_array(&mut rng);
+        if let Some(new_chromosome) = new_chromosome_option {
+            population.push(new_chromosome);
+        } else {
+            panic!("Couldn't make an array out of {all_inkable_coords:?}");
+        }
     }
 
     let nothing_move = [default; CHROMOSOME_SIZE];
@@ -1229,22 +1254,26 @@ fn get_best_tracks_genetic_algorithm(
         let mut best = ([default; CHROMOSOME_SIZE], 0);
         let mut second_best = ([default; CHROMOSOME_SIZE], 0);
 
-        best_population_scored = population
-            .iter()
-            .map(|chromosome| {
-                // eprintln!("{:?}", chromosome.len());
-                let fitness = evaluate_chromosome(chromosome, game, &mut map_copy) - default_score;
+        best_population_scored.clear();
 
-                if fitness > best.1 {
-                    second_best = best;
-                    best = (*chromosome, fitness);
-                } else if fitness > second_best.1 {
-                    second_best = (*chromosome, fitness);
-                }
+        for chromosome in population.iter() {
+            // eprintln!("{:?}", chromosome.len());
+            let fitness = evaluate_chromosome(chromosome, game, &mut map_copy) - default_score;
 
-                (*chromosome, fitness)
-            })
-            .collect_vec();
+            if fitness > best.1 {
+                second_best = best;
+                best = (*chromosome, fitness);
+            } else if fitness > second_best.1 {
+                second_best = (*chromosome, fitness);
+            }
+
+            if start_time.elapsed().as_millis() >= timeout_ms {
+                eprintln!("Timeout at generation {generation}!");
+                break;
+            }
+
+            best_population_scored.push((*chromosome, fitness))
+        }
 
         // eprintln!("Generation {generation} has best solution {:?}", best.1);
         generation += 1;
@@ -1252,6 +1281,11 @@ fn get_best_tracks_genetic_algorithm(
         if best.1 > best_of_the_best.1 {
             eprintln!("Well, shit, I actually found a good chromosome! ({best:?})");
             best_of_the_best = best;
+        }
+
+        if start_time.elapsed().as_millis() >= timeout_ms {
+            eprintln!("Timeout at generation {generation}!");
+            break;
         }
 
         population.clear();
