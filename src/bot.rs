@@ -1089,10 +1089,19 @@ fn calculate_expected_score(
             continue;
         }
         let mut n_connections_found = 0;
-        let mut queue = VecDeque::from([(town.coord, 0, 0)]);
+        // let mut queue = VecDeque::from([(town.coord, 0, 0)]);
+        let mut queue = [(Coord::new(0, 0), 0, 0); 128];
+        let mut head = 0;
+        let mut tail = 0;
+
+        queue[tail] = (town.coord, 0, 0);
+        tail += 1;
+
         let mut visited: Map2D<bool> = Map2D::new([[false; 30]; 20], map.width, map.height);
 
-        while let Some((coord, my_score, foe_score)) = queue.pop_front() {
+        while head < tail {
+            let (coord, my_score, foe_score) = queue[head];
+            head += 1;
             if visited[coord] {
                 continue;
             }
@@ -1140,11 +1149,13 @@ fn calculate_expected_score(
                     continue;
                 }
 
-                queue.push_back((
+                queue[tail] = (
                     neighbor,
                     my_score + my_extra_score,
                     foe_score + foe_extra_score,
-                ));
+                );
+
+                tail += 1;
             }
         }
     }
