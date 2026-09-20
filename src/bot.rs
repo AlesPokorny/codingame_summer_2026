@@ -670,9 +670,7 @@ impl Game {
             .cloned()
             .collect_vec();
 
-        // TODO: This should probably be the greedy one...
-        //  Or change the no-repeats selection to mod-repeat too.
-        if useful_coordinates.len() < CHROMOSOME_SIZE {
+        if useful_coordinates.is_empty() {
             return vec![];
         }
 
@@ -1267,6 +1265,20 @@ fn get_best_tracks_genetic_algorithm(
             all_buildable_coords.choose_multiple_array(&mut rng);
         if let Some(new_chromosome) = new_chromosome_option {
             population.push(new_chromosome);
+        } else if all_buildable_coords.len() < CHROMOSOME_SIZE {
+            // We don't have enough possible coordinates, so we just repeat.
+            let mut new_chromosome = all_buildable_coords.to_vec();
+            new_chromosome.shuffle(&mut rng);
+
+            let mut newer_chromosome = [all_buildable_coords[0]; CHROMOSOME_SIZE];
+
+            newer_chromosome[0..new_chromosome.len()].copy_from_slice(&new_chromosome);
+
+            for i in new_chromosome.len()..CHROMOSOME_SIZE {
+                newer_chromosome[i] = new_chromosome[i % new_chromosome.len()];
+            }
+
+            population.push(newer_chromosome)
         } else {
             panic!("Couldn't make an array out of {all_buildable_coords:?}");
         }
