@@ -12,6 +12,8 @@ use rand::seq::IteratorRandom;
 
 use itertools::Itertools;
 
+const DIRECTIONS: [(i16, i16); 4] = [(-1, 0), (0, 1), (1, 0), (0, -1)];
+
 macro_rules! parse_type {
     ($x:expr, $t:ident) => {
         $x.parse::<$t>().unwrap()
@@ -1097,7 +1099,7 @@ fn calculate_expected_score(
         }
         let mut n_connections_found = 0;
         // let mut queue = VecDeque::from([(town.coord, 0, 0)]);
-        let mut queue = [(Coord::new(0, 0), 0, 0); 200];
+        let mut queue = [(Coord::new(0, 0), 0, 0); 300];
         let mut head = 0;
         let mut tail = 0;
 
@@ -1143,26 +1145,32 @@ fn calculate_expected_score(
                 _ => continue,
             }
 
-            for neighbor in map.get_neighboring_coordinates(coord) {
-                if visited[neighbor] {
-                    continue;
+            for (dx, dy) in DIRECTIONS {
+                let nx = coord.x as i16 + dx;
+                let ny = coord.y as i16 + dy;
+
+                if nx >= 0 && nx < map.width as i16 && ny >= 0 && ny < map.height as i16 {
+                    let neighbor = Coord::new(nx as usize, ny as usize);
+                    if visited[neighbor] {
+                        continue;
+                    }
+
+                    if !matches!(
+                        map[neighbor].square_type,
+                        SquareType::Town(_) | SquareType::Tracks(_)
+                    ) {
+                        // Technically redundant, but this is a good one for performance's sake.
+                        continue;
+                    }
+
+                    queue[tail] = (
+                        neighbor,
+                        my_score + my_extra_score,
+                        foe_score + foe_extra_score,
+                    );
+
+                    tail += 1;
                 }
-
-                if !matches!(
-                    map[neighbor].square_type,
-                    SquareType::Town(_) | SquareType::Tracks(_)
-                ) {
-                    // Technically redundant, but this is a good one for performance's sake.
-                    continue;
-                }
-
-                queue[tail] = (
-                    neighbor,
-                    my_score + my_extra_score,
-                    foe_score + foe_extra_score,
-                );
-
-                tail += 1;
             }
         }
     }
@@ -1180,7 +1188,8 @@ type TrackArray = [Coord; CHROMOSOME_SIZE];
 fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Square>) -> isize {
     // TODO: rewrite calculate_placement_squares_from_path to avoid this
     //  and the grossness of the remove below.
-    let mut track_vector = track_array.to_vec();
+    let mut track_buffer = *track_array;
+    let mut track_len = CHROMOSOME_SIZE;
 
     let mut result = 0_isize;
     let mut original_squares = Vec::with_capacity(3 * TURN_COUNT);
@@ -1189,7 +1198,7 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
         let mut ink_budget = 3;
 
         let (indices, next_coordinates) =
-            game.calculate_placement_squares_from_path(&track_vector, &mut ink_budget);
+            game.calculate_placement_squares_from_path(&track_buffer[..track_len], &mut ink_budget);
 
         for coord in next_coordinates.iter() {
             original_squares.push((*coord, map[*coord]));
@@ -1198,7 +1207,8 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
         }
 
         for i in indices.into_iter().rev() {
-            track_vector.swap_remove(i);
+            track_buffer.copy_within((i + 1)..track_len, i);
+            track_len -= 1;
         }
 
         let (my_total_score, foe_total_score) = calculate_expected_score(map, &game.towns, None);
