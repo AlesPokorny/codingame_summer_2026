@@ -12,6 +12,8 @@ use rand::seq::IteratorRandom;
 
 use itertools::Itertools;
 
+const DIRECTIONS: [(i16, i16); 4] = [(-1, 0), (0, 1), (1, 0), (0, -1)];
+
 macro_rules! parse_type {
     ($x:expr, $t:ident) => {
         $x.parse::<$t>().unwrap()
@@ -1143,26 +1145,33 @@ fn calculate_expected_score(
                 _ => continue,
             }
 
-            for neighbor in map.get_neighboring_coordinates(coord) {
-                if visited[neighbor] {
-                    continue;
+            for (dx, dy) in DIRECTIONS {
+                let nx = coord.x as i16 + dx;
+                let ny = coord.y as i16 + dy;
+                
+                if nx >= 0 && nx < map.width as i16 && ny >= 0 && ny < map.height as i16 {
+                    let neighbor = Coord::new(nx as usize, ny as usize);
+                        if visited[neighbor] {
+                        continue;
+                    }
+
+                    if !matches!(
+                        map[neighbor].square_type,
+                        SquareType::Town(_) | SquareType::Tracks(_)
+                    ) {
+                        // Technically redundant, but this is a good one for performance's sake.
+                        continue;
+                    }
+
+                    queue[tail] = (
+                        neighbor,
+                        my_score + my_extra_score,
+                        foe_score + foe_extra_score,
+                    );
+
+                    tail += 1;
+                    
                 }
-
-                if !matches!(
-                    map[neighbor].square_type,
-                    SquareType::Town(_) | SquareType::Tracks(_)
-                ) {
-                    // Technically redundant, but this is a good one for performance's sake.
-                    continue;
-                }
-
-                queue[tail] = (
-                    neighbor,
-                    my_score + my_extra_score,
-                    foe_score + foe_extra_score,
-                );
-
-                tail += 1;
             }
         }
     }
