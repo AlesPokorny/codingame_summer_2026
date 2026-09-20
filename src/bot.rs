@@ -696,10 +696,10 @@ impl Game {
         self.current_best_population = best_population;
 
         let mut ink_budget = 3;
-        let placement_coordinates =
+        let (placement_coordinates, n_coordinates) =
             self.calculate_placement_squares_from_path(&best.0, &mut ink_budget);
 
-        Action::placements_from_coordinate_vec(placement_coordinates)
+        Action::placements_from_coordinate_vec(placement_coordinates[..n_coordinates].to_vec())
     }
 
     pub fn calculate_paths_between_towns(&self) -> Vec<Path> {
@@ -728,13 +728,12 @@ impl Game {
         &self,
         path: &[Coord],
         ink_budget: &mut i16,
-    ) -> Vec<Coord> {
-        let mut first_coordinate = None;
-        let mut second_coordinate = None;
-        let mut third_coordinate = None;
+    ) -> ([Coord; 3], usize) {
+        let mut coordinates = [Coord::new(0, 0); 3];
+        let mut n = 0;
 
         for coordinate in path.iter() {
-            if Some(*coordinate) == first_coordinate || Some(*coordinate) == second_coordinate {
+            if coordinates[..n].contains(coordinate) {
                 continue;
             }
 
@@ -750,13 +749,8 @@ impl Game {
             let track_cost = square.track_cost() as i16;
 
             if track_cost <= *ink_budget {
-                if first_coordinate.is_none() {
-                    first_coordinate = Some(*coordinate);
-                } else if second_coordinate.is_none() {
-                    second_coordinate = Some(*coordinate);
-                } else if third_coordinate.is_none() {
-                    third_coordinate = Some(*coordinate);
-                }
+                coordinates[n] = *coordinate;
+                n += 1;
 
                 *ink_budget -= track_cost;
 
@@ -766,10 +760,7 @@ impl Game {
             }
         }
 
-        vec![first_coordinate, second_coordinate, third_coordinate]
-            .into_iter()
-            .flatten()
-            .collect()
+        (coordinates, n)
     }
 
     pub fn calculate_best_disruption(&self, start_time: &Instant) -> Option<Action> {
@@ -1211,9 +1202,10 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
     for _ in 0..TURN_COUNT {
         let mut ink_budget = 3;
 
-        let next_coordinates = game.calculate_placement_squares_from_path(&tracks, &mut ink_budget);
+        let (next_coordinates, n_coordinates) =
+            game.calculate_placement_squares_from_path(&tracks, &mut ink_budget);
 
-        for coord in next_coordinates.iter() {
+        for coord in next_coordinates[..n_coordinates].iter() {
             original_squares.push((*coord, map[*coord]));
 
             map[*coord].update_tracks(PlayerType::Me);
@@ -1255,7 +1247,8 @@ fn get_best_tracks_genetic_algorithm(
     let mut rng = StdRng::from_seed([42; 32]);
 
     let uniform_in_chromosome = rand::distr::Uniform::try_from(0..CHROMOSOME_SIZE).unwrap();
-    let uniform_buildable_coord = rand::distr::Uniform::try_from(0..all_buildable_coords.len()).unwrap();
+    let uniform_buildable_coord =
+        rand::distr::Uniform::try_from(0..all_buildable_coords.len()).unwrap();
 
     let mut generation = 0;
     let mut population = best_old_population;
