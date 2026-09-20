@@ -8,7 +8,6 @@ use std::ops::{Index, IndexMut};
 use std::time::Instant;
 
 use rand::prelude::*;
-use rand::seq::IteratorRandom;
 
 use itertools::Itertools;
 
@@ -697,10 +696,10 @@ impl Game {
         self.current_best_population = best_population;
 
         let mut ink_budget = 3;
-        let placement_coordinates =
+        let (placement_coordinates, n_coordinates) =
             self.calculate_placement_squares_from_path(&best.0, &mut ink_budget);
 
-        Action::placements_from_coordinate_vec(placement_coordinates)
+        Action::placements_from_coordinate_vec(placement_coordinates[..n_coordinates].to_vec())
     }
 
     pub fn calculate_paths_between_towns(&self) -> Vec<Path> {
@@ -729,13 +728,12 @@ impl Game {
         &self,
         path: &[Coord],
         ink_budget: &mut i16,
-    ) -> Vec<Coord> {
-        let mut first_coordinate = None;
-        let mut second_coordinate = None;
-        let mut third_coordinate = None;
+    ) -> ([Coord; 3], usize) {
+        let mut coordinates = [Coord::new(0, 0); 3];
+        let mut n = 0;
 
         for coordinate in path.iter() {
-            if Some(*coordinate) == first_coordinate || Some(*coordinate) == second_coordinate {
+            if coordinates[..n].contains(coordinate) {
                 continue;
             }
 
@@ -751,13 +749,8 @@ impl Game {
             let track_cost = square.track_cost() as i16;
 
             if track_cost <= *ink_budget {
-                if first_coordinate.is_none() {
-                    first_coordinate = Some(*coordinate);
-                } else if second_coordinate.is_none() {
-                    second_coordinate = Some(*coordinate);
-                } else if third_coordinate.is_none() {
-                    third_coordinate = Some(*coordinate);
-                }
+                coordinates[n] = *coordinate;
+                n += 1;
 
                 *ink_budget -= track_cost;
 
@@ -767,10 +760,7 @@ impl Game {
             }
         }
 
-        vec![first_coordinate, second_coordinate, third_coordinate]
-            .into_iter()
-            .flatten()
-            .collect()
+        (coordinates, n)
     }
 
     pub fn calculate_best_disruption(&self, start_time: &Instant) -> Option<Action> {
@@ -1207,15 +1197,16 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
     let mut tracks = track_array.to_vec();
 
     let mut result = 0_isize;
-    let mut original_squares = Vec::with_capacity(3 * TURN_COUNT);
+    let mut original_squares = [None; 3 * TURN_COUNT];
 
-    for _ in 0..TURN_COUNT {
+    for i in 0..TURN_COUNT {
         let mut ink_budget = 3;
 
-        let next_coordinates = game.calculate_placement_squares_from_path(&tracks, &mut ink_budget);
+        let (next_coordinates, n_coordinates) =
+            game.calculate_placement_squares_from_path(&tracks, &mut ink_budget);
 
-        for coord in next_coordinates.iter() {
-            original_squares.push((*coord, map[*coord]));
+        for (j, coord) in next_coordinates[..n_coordinates].iter().enumerate() {
+            original_squares[i * 3 + j] = Some((*coord, map[*coord]));
 
             map[*coord].update_tracks(PlayerType::Me);
         }
@@ -1230,7 +1221,7 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
         result += my_total_score as isize - foe_total_score as isize;
     }
 
-    for (coord, original_square) in original_squares.iter().rev() {
+    for (coord, original_square) in original_squares.iter().rev().flatten() {
         // In case we have repeats
         map[*coord] = *original_square;
     }
@@ -1256,6 +1247,8 @@ fn get_best_tracks_genetic_algorithm(
     let mut rng = StdRng::from_seed([42; 32]);
 
     let uniform_in_chromosome = rand::distr::Uniform::try_from(0..CHROMOSOME_SIZE).unwrap();
+    let uniform_buildable_coord =
+        rand::distr::Uniform::try_from(0..all_buildable_coords.len()).unwrap();
 
     let mut generation = 0;
     let mut population = best_old_population;
@@ -1346,12 +1339,12 @@ fn get_best_tracks_genetic_algorithm(
                 .copy_from_slice(&parent_1.0[cross_point..CHROMOSOME_SIZE]);
 
             let mutation_point = uniform_in_chromosome.sample(&mut rng);
-            new_chromosome_1[mutation_point] =
-                *all_buildable_coords.iter().choose(&mut rng).unwrap();
+            let idx = rng.sample(uniform_buildable_coord);
+            new_chromosome_1[mutation_point] = all_buildable_coords[idx];
 
             let mutation_point = uniform_in_chromosome.sample(&mut rng);
-            new_chromosome_2[mutation_point] =
-                *all_buildable_coords.iter().choose(&mut rng).unwrap();
+            let idx = rng.sample(uniform_buildable_coord);
+            new_chromosome_2[mutation_point] = all_buildable_coords[idx];
 
             population.push(new_chromosome_1);
             population.push(new_chromosome_2);
