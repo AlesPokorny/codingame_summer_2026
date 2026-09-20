@@ -810,6 +810,10 @@ impl Game {
                 break;
             }
 
+            if n_enemy_tracks == 0 {
+                continue;
+            }
+
             let mut original_squares = Vec::with_capacity(3 * TURN_COUNT);
 
             for coord in region.coords.iter() {
@@ -1125,7 +1129,7 @@ fn calculate_expected_score(
         }
         let mut n_connections_found = 0;
         // let mut queue = VecDeque::from([(town.coord, 0, 0)]);
-        let mut queue = [(Coord::new(0, 0), 0, 0); 300];
+        let mut queue = [(Coord::new(0, 0), 0, 0); 400];
         let mut head = 0;
         let mut tail = 0;
 
