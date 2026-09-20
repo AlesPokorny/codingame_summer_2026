@@ -148,7 +148,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-        .to_owned();
+            .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -404,15 +404,24 @@ impl Path {
         active_connections[from.0][to.0]
     }
 
-    pub fn into_chromosome(&self) -> TrackArray {
+    pub fn to_chromosome(&self, map: &Map2D<Square>) -> Option<TrackArray> {
         let mut chromosome = [self.path[0]; CHROMOSOME_SIZE];
-        let valid_mod = self.path.len() - 2;
-        for i in 0..CHROMOSOME_SIZE {
-            // Gotta skip the towns...
-            chromosome[i] = self.path[1 + i % valid_mod];
+        let buildable_coords = self
+            .path
+            .iter()
+            .filter(|coord| map[*coord].is_buildable())
+            .collect_vec();
+
+        if buildable_coords.is_empty() {
+            return None;
         }
 
-        chromosome
+        for i in 0..CHROMOSOME_SIZE {
+            // Gotta skip the towns...
+            chromosome[i] = *buildable_coords[i % buildable_coords.len()];
+        }
+
+        Some(chromosome)
     }
 }
 
@@ -617,7 +626,7 @@ impl Game {
     }
 
     pub fn calculate_track_placement_actions(&mut self, _start_time: &Instant) -> Vec<Action> {
-        let mut all_inkable_coords = vec![];
+        let mut all_buildable_coords = vec![];
 
         for y in 0..self.map.height() {
             for x in 0..self.map.width() {
@@ -627,52 +636,49 @@ impl Game {
                     continue;
                 }
 
-                all_inkable_coords.push(coord);
+                all_buildable_coords.push(coord);
             }
         }
 
         let mut close_to_best: Map2D<bool> =
             Map2D::new(vec![vec![false; self.map.width()]; self.map.height()]);
         for from_paths in self.shortest_paths.iter() {
-            for to_path in from_paths {
-                if let Some(path) = to_path {
-                    for coord in path.path.iter() {
-                        let x = coord.x as i16;
-                        let y = coord.y as i16;
+            for path in from_paths.iter().flatten() {
+                for coord in path.path.iter() {
+                    let x = coord.x as i16;
+                    let y = coord.y as i16;
 
-                        #[rustfmt::skip]
-                        let deltas = [
-                            (0, 0),
-                            (1, 0), (0, 1), (-1, 0), (0, -1),
-                            (2, 0), (-2, 0), (0, 2), (0, -2), (1, 1), (-1, -1), (1, -1), (-1, 1),
-                        ];
+                    #[rustfmt::skip]
+                    let deltas = [
+                        (0, 0),
+                        (1, 0), (0, 1), (-1, 0), (0, -1),
+                        (2, 0), (-2, 0), (0, 2), (0, -2), (1, 1), (-1, -1), (1, -1), (-1, 1),
+                    ];
 
-                        for (dx, dy) in deltas.iter() {
-                            let new_x = x + dx;
-                            let new_y = y + dy;
+                    for (dx, dy) in deltas.iter() {
+                        let new_x = x + dx;
+                        let new_y = y + dy;
 
-                            if let Ok(close_coord) = Coord::from_numeric(
-                                new_x,
-                                new_y,
-                                self.map.width() as i16,
-                                self.map.height() as i16,
-                            ) {
-                                close_to_best[close_coord] = true;
-                            }
+                        if let Ok(close_coord) = Coord::from_numeric(
+                            new_x,
+                            new_y,
+                            self.map.width() as i16,
+                            self.map.height() as i16,
+                        ) {
+                            close_to_best[close_coord] = true;
                         }
                     }
                 }
             }
         }
 
-        let useful_coordinates = all_inkable_coords
+        let useful_coordinates = all_buildable_coords
             .iter()
             .filter(|coord| close_to_best[*coord])
             .cloned()
             .collect_vec();
 
         // TODO: This should probably be the greedy one...
-        //  Or change the no-repeats selection to mod-repeat too.
         if useful_coordinates.len() < CHROMOSOME_SIZE {
             return vec![];
         }
@@ -686,9 +692,10 @@ impl Game {
             .collect_vec();
 
         for from_paths in self.shortest_paths.iter() {
-            for to_path in from_paths {
-                if let Some(path) = to_path {
-                    starter_population.push(path.into_chromosome());
+            for path in from_paths.iter().flatten() {
+                if let Some(new_chromosome) = path.to_chromosome(&self.map)
+                {
+                    starter_population.push(new_chromosome);
                 }
             }
         }
@@ -1165,7 +1172,7 @@ fn calculate_expected_score(
     (my_total_score, foe_total_score)
 }
 
-const TURN_COUNT: usize = 4;
+const TURN_COUNT: usize = 4; // TODO: check what happens if this is higher/lower
 const CHROMOSOME_SIZE: usize = 3 * TURN_COUNT;
 const POPULATION_SIZE: usize = 80;
 const GENERATIONS: usize = 100;
@@ -1206,13 +1213,13 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
 }
 
 fn get_best_tracks_genetic_algorithm(
-    all_inkable_coords: &[Coord],
+    all_buildable_coords: &[Coord],
     game: &Game,
     best_old_population: Vec<TrackArray>,
 ) -> ((TrackArray, isize), Vec<(TrackArray, isize)>) {
     let mut map_copy = game.map.clone(); // This is the only time we're going to clone this!
 
-    let default = all_inkable_coords[0];
+    let default = all_buildable_coords[0];
     eprintln!("Default coordinate is: {:?}", default);
 
     let mut best_population_scored: Vec<(TrackArray, isize)> = vec![];
@@ -1231,11 +1238,11 @@ fn get_best_tracks_genetic_algorithm(
 
     for _ in existing_size..POPULATION_SIZE {
         let new_chromosome_option: Option<[Coord; CHROMOSOME_SIZE]> =
-            all_inkable_coords.choose_multiple_array(&mut rng);
+            all_buildable_coords.choose_multiple_array(&mut rng);
         if let Some(new_chromosome) = new_chromosome_option {
             population.push(new_chromosome);
         } else {
-            panic!("Couldn't make an array out of {all_inkable_coords:?}");
+            panic!("Couldn't make an array out of {all_buildable_coords:?}");
         }
     }
 
@@ -1247,7 +1254,7 @@ fn get_best_tracks_genetic_algorithm(
 
     while game.turn == 1 || generation < GENERATIONS {
         if start_time.elapsed().as_millis() >= timeout_ms {
-            eprintln!("Timeout at generation {generation}!");
+            eprintln!("Timeout at generation {generation} starting point!");
             break;
         }
 
@@ -1268,7 +1275,7 @@ fn get_best_tracks_genetic_algorithm(
             }
 
             if start_time.elapsed().as_millis() >= timeout_ms {
-                eprintln!("Timeout at generation {generation}!");
+                eprintln!("Timeout at generation {generation} during scoring!");
                 break;
             }
 
@@ -1284,7 +1291,7 @@ fn get_best_tracks_genetic_algorithm(
         }
 
         if start_time.elapsed().as_millis() >= timeout_ms {
-            eprintln!("Timeout at generation {generation}!");
+            eprintln!("Timeout at generation {generation} before procreation!");
             break;
         }
 
@@ -1324,10 +1331,12 @@ fn get_best_tracks_genetic_algorithm(
                 .clone_from_slice(&parent_1.0[cross_point..CHROMOSOME_SIZE]);
 
             let mutation_point = uniform_in_chromosome.sample(&mut rng);
-            new_chromosome_1[mutation_point] = *all_inkable_coords.iter().choose(&mut rng).unwrap();
+            new_chromosome_1[mutation_point] =
+                *all_buildable_coords.iter().choose(&mut rng).unwrap();
 
             let mutation_point = uniform_in_chromosome.sample(&mut rng);
-            new_chromosome_2[mutation_point] = *all_inkable_coords.iter().choose(&mut rng).unwrap();
+            new_chromosome_2[mutation_point] =
+                *all_buildable_coords.iter().choose(&mut rng).unwrap();
 
             population.push(new_chromosome_1);
             population.push(new_chromosome_2);
