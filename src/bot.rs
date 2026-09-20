@@ -436,6 +436,7 @@ impl Game {
             region_id: 0,
         }; 30]; 20];
 
+        #[allow(clippy::needless_range_loop)]
         for y in 0..height as usize {
             for x in 0..width as usize {
                 let square = Square::get();
@@ -477,7 +478,6 @@ impl Game {
     }
 
     pub fn get_turn_info(&mut self, me: &Player, foe: &Player) {
-        // TODO: cull self.current_best_population and then choose the best half!
         self.turn += 1;
 
         let mut active_connections = vec![vec![None; self.towns.len()]; self.towns.len()];
@@ -700,7 +700,7 @@ impl Game {
         let placement_coordinates =
             self.calculate_placement_squares_from_path(&best.0, &mut ink_budget);
 
-        Action::placements_from_coordinate_vec(placement_coordinates.1)
+        Action::placements_from_coordinate_vec(placement_coordinates)
     }
 
     pub fn calculate_paths_between_towns(&self) -> Vec<Path> {
@@ -729,11 +729,16 @@ impl Game {
         &self,
         path: &[Coord],
         ink_budget: &mut i16,
-    ) -> (Vec<usize>, Vec<Coord>) {
-        let mut placements: Vec<Coord> = Vec::with_capacity(3);
-        let mut indices = Vec::with_capacity(3);
+    ) -> Vec<Coord> {
+        let mut first_coordinate = None;
+        let mut second_coordinate = None;
+        let mut third_coordinate = None;
 
-        for (i, coordinate) in path.iter().enumerate() {
+        for coordinate in path.iter() {
+            if Some(*coordinate) == first_coordinate || Some(*coordinate) == second_coordinate {
+                continue;
+            }
+
             let square = &self.map[coordinate];
             match square.square_type {
                 SquareType::Tracks(_) | SquareType::Town(_) => continue,
@@ -742,10 +747,18 @@ impl Game {
                 }
                 _ => {}
             }
+
             let track_cost = square.track_cost() as i16;
+
             if track_cost <= *ink_budget {
-                placements.push(*coordinate);
-                indices.push(i);
+                if first_coordinate.is_none() {
+                    first_coordinate = Some(*coordinate);
+                } else if second_coordinate.is_none() {
+                    second_coordinate = Some(*coordinate);
+                } else if third_coordinate.is_none() {
+                    third_coordinate = Some(*coordinate);
+                }
+
                 *ink_budget -= track_cost;
 
                 if *ink_budget < 0 {
@@ -754,7 +767,10 @@ impl Game {
             }
         }
 
-        (indices, placements)
+        vec![first_coordinate, second_coordinate, third_coordinate]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     pub fn calculate_best_disruption(&self, start_time: &Instant) -> Option<Action> {
@@ -1188,8 +1204,7 @@ type TrackArray = [Coord; CHROMOSOME_SIZE];
 fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Square>) -> isize {
     // TODO: rewrite calculate_placement_squares_from_path to avoid this
     //  and the grossness of the remove below.
-    let mut track_buffer = *track_array;
-    let mut track_len = CHROMOSOME_SIZE;
+    let mut tracks = track_array.to_vec();
 
     let mut result = 0_isize;
     let mut original_squares = Vec::with_capacity(3 * TURN_COUNT);
@@ -1197,8 +1212,7 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
     for _ in 0..TURN_COUNT {
         let mut ink_budget = 3;
 
-        let (indices, next_coordinates) =
-            game.calculate_placement_squares_from_path(&track_buffer[..track_len], &mut ink_budget);
+        let next_coordinates = game.calculate_placement_squares_from_path(&tracks, &mut ink_budget);
 
         for coord in next_coordinates.iter() {
             original_squares.push((*coord, map[*coord]));
@@ -1206,10 +1220,11 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
             map[*coord].update_tracks(PlayerType::Me);
         }
 
-        for i in indices.into_iter().rev() {
-            track_buffer.copy_within((i + 1)..track_len, i);
-            track_len -= 1;
-        }
+        tracks = tracks
+            .iter()
+            .filter(|coord| !next_coordinates.contains(coord))
+            .cloned()
+            .collect();
 
         let (my_total_score, foe_total_score) = calculate_expected_score(map, &game.towns, None);
         result += my_total_score as isize - foe_total_score as isize;
@@ -1292,7 +1307,7 @@ fn get_best_tracks_genetic_algorithm(
         generation += 1;
 
         if best.1 > best_of_the_best.1 {
-            eprintln!("Well, shit, I actually found a good chromosome! ({best:?})");
+            // eprintln!("Well, shit, I actually found a good chromosome! ({best:?})");
             best_of_the_best = best;
         }
 
