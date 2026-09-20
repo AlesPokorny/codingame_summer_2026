@@ -9,6 +9,7 @@ mod tests {
         fs::File,
         io::{BufReader, prelude::*},
         path::Path,
+        time::Instant,
     };
 
     fn lines_from_file(filename: impl AsRef<Path>) -> Vec<String> {
@@ -102,6 +103,7 @@ mod tests {
             towns,
             desired_connections,
             shortest_paths: vec![vec![None; n_towns]; n_towns],
+            current_best_population: Vec::new(),
         }
     }
 
@@ -114,6 +116,15 @@ mod tests {
 
         game.print_map();
         game.find_shortest_paths_between_all_towns();
+
+        let start = Instant::now();
+        let placement_moves = game.calculate_track_placement_actions(&start);
+        let actions_string = placement_moves
+            .into_iter()
+            .map(|action| action.to_string())
+            .join(";");
+
+        eprintln!("{}", actions_string);
     }
 
     #[test]
@@ -125,6 +136,15 @@ mod tests {
 
         game.print_map();
         game.find_shortest_paths_between_all_towns();
+
+        let start = Instant::now();
+        let placement_moves = game.calculate_track_placement_actions(&start);
+        let actions_string = placement_moves
+            .into_iter()
+            .map(|action| action.to_string())
+            .join(";");
+
+        eprintln!("{}", actions_string);
     }
 
     #[test]
@@ -136,5 +156,14 @@ mod tests {
 
         game.print_map();
         game.find_shortest_paths_between_all_towns();
+
+        let start = Instant::now();
+        let placement_moves = game.calculate_track_placement_actions(&start);
+        let actions_string = placement_moves
+            .into_iter()
+            .map(|action| action.to_string())
+            .join(";");
+
+        eprintln!("{}", actions_string);
     }
 }
