@@ -1099,7 +1099,7 @@ fn calculate_expected_score(
         }
         let mut n_connections_found = 0;
         // let mut queue = VecDeque::from([(town.coord, 0, 0)]);
-        let mut queue = [(Coord::new(0, 0), 0, 0); 128];
+        let mut queue = [(Coord::new(0, 0), 0, 0); 300];
         let mut head = 0;
         let mut tail = 0;
 
@@ -1111,6 +1111,9 @@ fn calculate_expected_score(
         while head < tail {
             let (coord, my_score, foe_score) = queue[head];
             head += 1;
+            if visited[coord] {
+                continue;
+            }
 
             visited[coord] = true;
 
@@ -1157,10 +1160,6 @@ fn calculate_expected_score(
                         SquareType::Town(_) | SquareType::Tracks(_)
                     ) {
                         // Technically redundant, but this is a good one for performance's sake.
-                        continue;
-                    }
-
-                    if visited[neighbor] {
                         continue;
                     }
 
