@@ -1,11 +1,14 @@
 #![allow(dead_code)]
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::BinaryHeap;
 use std::fmt::{Debug, Display};
 use std::io;
 use std::ops::{Index, IndexMut};
 use std::time::Instant;
+
+use rand::prelude::*;
+use rand::seq::IteratorRandom;
 
 use itertools::Itertools;
 
@@ -196,6 +199,13 @@ impl Square {
         }
     }
 
+    pub fn is_buildable(&self) -> bool {
+        matches!(
+            self.square_type,
+            SquareType::Plains | SquareType::River | SquareType::Mountains | SquareType::Poi
+        )
+    }
+
     pub fn is_buildable_or_reusable(&self) -> bool {
         matches!(
             self.square_type,
@@ -296,54 +306,16 @@ impl Region {
 }
 
 #[derive(Clone)]
-pub struct BitMap(Vec<u32>);
-
-impl BitMap {
-    pub fn new(height: usize) -> Self {
-        Self(vec![0; height])
-    }
-
-    pub fn get(&self, index: &Coord) -> bool {
-        (self.0[index.y] & (1 << index.x)) != 0
-    }
-
-    pub fn set(&mut self, index: &Coord, value: bool) {
-        if value {
-            self.set_one(index)
-        } else {
-            self.set_zero(index)
-        }
-    }
-
-    pub fn set_one(&mut self, index: &Coord) {
-        self.0[index.y] |= 1 << index.x;
-    }
-
-    pub fn set_zero(&mut self, index: &Coord) {
-        self.0[index.y] &= !(1 << index.x);
-    }
-
-    pub fn intersects(&self, rhs: &BitMap) -> bool {
-        self.0.iter().zip(&rhs.0).map(|(x, y)| x & y).any(|x| x > 0)
-    }
+pub struct Map2D<T> {
+    pub map: [[T; 30]; 20],
+    pub width: usize,
+    pub height: usize,
 }
 
-#[derive(Clone)]
-pub struct Map2D<T>(pub Vec<Vec<T>>);
-
 impl<T> Map2D<T> {
-    pub fn new(map: Vec<Vec<T>>) -> Self {
-        Map2D(map)
+    pub fn new(map: [[T; 30]; 20], width: usize, height: usize) -> Self {
+        Map2D { map, width, height }
     }
-
-    pub fn width(&self) -> usize {
-        self.0[0].len()
-    }
-
-    pub fn height(&self) -> usize {
-        self.0.len()
-    }
-
     pub fn get_neighboring_coordinates(&self, coordinate: Coord) -> Vec<Coord> {
         let mut result: Vec<Coord> = Vec::with_capacity(4);
 
@@ -355,7 +327,7 @@ impl<T> Map2D<T> {
             let new_y = y + dy;
 
             if let Ok(neighboring_coord) =
-                Coord::from_numeric(new_x, new_y, self.width() as i16, self.height() as i16)
+                Coord::from_numeric(new_x, new_y, self.width as i16, self.height as i16)
             {
                 result.push(neighboring_coord);
             }
@@ -375,26 +347,20 @@ impl<T> Index<Coord> for Map2D<T> {
     type Output = T;
 
     fn index(&self, index: Coord) -> &Self::Output {
-        &self.0[index.y][index.x]
+        &self.map[index.y][index.x]
     }
 }
 
 impl<T> Index<&Coord> for Map2D<T> {
     type Output = T;
     fn index(&self, index: &Coord) -> &Self::Output {
-        &self.0[index.y][index.x]
+        &self.map[index.y][index.x]
     }
 }
 
 impl<T> IndexMut<Coord> for Map2D<T> {
     fn index_mut(&mut self, index: Coord) -> &mut Self::Output {
-        &mut self.0[index.y][index.x]
-    }
-}
-
-impl<T> FromIterator<Vec<T>> for Map2D<T> {
-    fn from_iter<I: IntoIterator<Item = Vec<T>>>(iter: I) -> Self {
-        Map2D(iter.into_iter().collect())
+        &mut self.map[index.y][index.x]
     }
 }
 
@@ -402,22 +368,11 @@ impl<T> FromIterator<Vec<T>> for Map2D<T> {
 pub struct Path {
     ink_cost: u16,
     path: Vec<Coord>,
-    bit_path: BitMap,
 }
 
 impl Path {
-    pub fn new(ink_cost: u16, path: Vec<Coord>, map_height: usize) -> Self {
-        let mut bit_path = BitMap::new(map_height);
-
-        for coordinate in path.iter() {
-            bit_path.set_one(coordinate);
-        }
-
-        Self {
-            ink_cost,
-            path,
-            bit_path,
-        }
+    pub fn new(ink_cost: u16, path: Vec<Coord>) -> Self {
+        Self { ink_cost, path }
     }
 
     pub fn is_active(
@@ -438,12 +393,29 @@ impl Path {
         active_connections[from.0][to.0]
     }
 
-    pub fn intersects_bitmap(&self, bit_path: &BitMap) -> bool {
-        self.bit_path.intersects(bit_path)
+    pub fn to_chromosome(&self, map: &Map2D<Square>) -> Option<TrackArray> {
+        let mut chromosome = [self.path[0]; CHROMOSOME_SIZE];
+        let buildable_coords = self
+            .path
+            .iter()
+            .filter(|coord| map[*coord].is_buildable())
+            .collect_vec();
+
+        if buildable_coords.is_empty() {
+            return None;
+        }
+
+        for i in 0..CHROMOSOME_SIZE {
+            // Gotta skip the towns...
+            chromosome[i] = *buildable_coords[i % buildable_coords.len()];
+        }
+
+        Some(chromosome)
     }
 }
 
 pub struct Game {
+    pub turn: usize,
     pub map: Map2D<Square>,
     pub regions: Vec<Region>,
     pub active_connections: Vec<Vec<Option<i16>>>,
@@ -451,40 +423,44 @@ pub struct Game {
     pub towns: Vec<Town>,
     pub desired_connections: Vec<(TownID, TownID)>,
     pub shortest_paths: Vec<Vec<Option<Path>>>,
+    pub current_best_population: Vec<(TrackArray, isize)>,
 }
 
 impl Game {
     pub fn get_new(width: i16, height: i16) -> Self {
         let mut regions: Vec<Region> = Vec::with_capacity(40);
-        let map = (0..height)
-            .map(|y| {
-                (0..width)
-                    .map(|x| {
-                        let square = Square::get();
-                        match regions.get_mut(square.region_id) {
-                            Some(region) => region.add_coord(Coord::from_i16_unsafe(x, y)),
-                            None => {
-                                let mut region_extender =
-                                    vec![Region::empty(); square.region_id - regions.len()];
-                                region_extender.push(Region::new(Coord::from_i16_unsafe(x, y)));
+        let mut map = [[Square {
+            square_type: SquareType::Inked,
+            region_id: 0,
+        }; 30]; 20];
 
-                                regions.append(&mut region_extender);
-                            }
-                        }
-                        square
-                    })
-                    .collect::<Vec<Square>>()
-            })
-            .collect::<Map2D<Square>>();
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let square = Square::get();
+                match regions.get_mut(square.region_id) {
+                    Some(region) => region.add_coord(Coord { x, y }),
+                    None => {
+                        let mut region_extender =
+                            vec![Region::empty(); square.region_id - regions.len()];
+                        region_extender.push(Region::new(Coord { x, y }));
+
+                        regions.append(&mut region_extender);
+                    }
+                }
+                map[y][x] = square;
+            }
+        }
 
         Game {
-            map,
+            turn: 0,
+            map: Map2D::new(map, width as usize, height as usize),
             regions,
             active_connections: Vec::new(),
             enemy_tracks: Vec::new(),
             towns: Vec::new(),
             desired_connections: Vec::new(),
             shortest_paths: Vec::new(),
+            current_best_population: Vec::new(),
         }
     }
 
@@ -498,13 +474,17 @@ impl Game {
         }
     }
 
-    pub fn get_turn_info(&mut self, me: &Player, foe: &Player) -> BitMap {
+    pub fn get_turn_info(&mut self, me: &Player, foe: &Player) {
+        // TODO: cull self.current_best_population and then choose the best half!
+        self.turn += 1;
+
         let mut active_connections = vec![vec![None; self.towns.len()]; self.towns.len()];
         let mut enemy_tracks = Vec::with_capacity(self.enemy_tracks.len());
 
-        let mut newly_inked_squares = BitMap::new(self.map.height());
-        for y in 0..self.map.height() {
-            for x in 0..self.map.width() {
+        let mut dummy_coord = Coord { x: 0, y: 0 };
+
+        for y in 0..self.map.height {
+            for x in 0..self.map.width {
                 let inputs = get_input_vector!();
                 let tracks_owner = parse_i16!(inputs[0]);
 
@@ -520,11 +500,10 @@ impl Game {
                 }
 
                 if inked == 1 {
-                    if !matches!(&self.map[coord].square_type, SquareType::Inked) {
-                        newly_inked_squares.set_one(&coord);
-                    }
                     self.map[coord].change_type(SquareType::Inked);
                     continue;
+                } else {
+                    dummy_coord = coord;
                 }
 
                 if tracks_owner == -1 {
@@ -575,7 +554,38 @@ impl Game {
         self.active_connections = active_connections;
         self.enemy_tracks = enemy_tracks;
 
-        newly_inked_squares
+        let mut updated_population = vec![];
+
+        for (chromosome, score) in &self.current_best_population {
+            let mut chromosome_modified = *chromosome;
+            let mut is_valid = true;
+
+            for (i, coord) in chromosome.iter().enumerate() {
+                match self.map[coord].square_type {
+                    SquareType::Inked | SquareType::Tracks(PlayerType::Foe) => {
+                        is_valid = false;
+                        break;
+                    }
+                    SquareType::Tracks(PlayerType::Me)
+                    | SquareType::Tracks(PlayerType::Neutral) => {
+                        chromosome_modified[i] = dummy_coord;
+                    }
+                    SquareType::Plains
+                    | SquareType::River
+                    | SquareType::Mountains
+                    | SquareType::Poi => {}
+                    SquareType::Town(_) => panic!("Town should not be in chromosome"),
+                }
+            }
+
+            if !is_valid {
+                continue;
+            }
+
+            updated_population.push((chromosome_modified, *score));
+        }
+
+        self.current_best_population = updated_population;
     }
 
     pub fn get_towns(&mut self) {
@@ -605,67 +615,90 @@ impl Game {
         }
     }
 
-    pub fn recalculate_disrupted_paths(&mut self, newly_inked_squares: BitMap) {
-        let a_star = AStar::new(&self.map);
+    pub fn calculate_track_placement_actions(&mut self, _start_time: &Instant) -> Vec<Action> {
+        let mut all_buildable_coords = vec![];
 
-        for (from, to) in self.desired_connections.iter() {
-            // if there was no possible path before, there can't be one now
-            if let Some(old_path) = &self.shortest_paths[from.0][to.0]
-                && old_path.intersects_bitmap(&newly_inked_squares)
-            {
-                self.shortest_paths[from.0][to.0] =
-                    a_star.do_it(self.towns[from.0].coord, self.towns[to.0].coord);
+        for y in 0..self.map.height {
+            for x in 0..self.map.width {
+                let coord = Coord::new(x, y);
+
+                if !self.map[coord].is_buildable() {
+                    continue;
+                }
+
+                all_buildable_coords.push(coord);
             }
         }
-    }
 
-    pub fn calculate_track_placement_actions(&self) -> Vec<Action> {
-        let mut placement_coordinates = Vec::new();
-        let best_paths = self.choose_best_track_placement_paths();
+        let mut close_to_best: Map2D<bool> =
+            Map2D::new([[false; 30]; 20], self.map.width, self.map.height);
+        for from_paths in self.shortest_paths.iter() {
+            for path in from_paths.iter().flatten() {
+                for coord in path.path.iter() {
+                    let x = coord.x as i16;
+                    let y = coord.y as i16;
+
+                    #[rustfmt::skip]
+                    let deltas = [
+                        (0, 0),
+                        (1, 0), (0, 1), (-1, 0), (0, -1),
+                        (2, 0), (-2, 0), (0, 2), (0, -2), (1, 1), (-1, -1), (1, -1), (-1, 1),
+                    ];
+
+                    for (dx, dy) in deltas.iter() {
+                        let new_x = x + dx;
+                        let new_y = y + dy;
+
+                        if let Ok(close_coord) = Coord::from_numeric(
+                            new_x,
+                            new_y,
+                            self.map.width as i16,
+                            self.map.height as i16,
+                        ) {
+                            close_to_best[close_coord] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        let useful_coordinates = all_buildable_coords
+            .iter()
+            .filter(|coord| close_to_best[*coord])
+            .cloned()
+            .collect_vec();
+
+        // TODO: This should probably be the greedy one...
+        //  Or change the no-repeats selection to mod-repeat too.
+        if useful_coordinates.len() < CHROMOSOME_SIZE {
+            return vec![];
+        }
+
+        let mut starter_population = self
+            .current_best_population
+            .iter()
+            .sorted_by_key(|(_, fitness)| -*fitness)
+            .take(POPULATION_SIZE / 2)
+            .map(|(chromosome, _)| *chromosome)
+            .collect_vec();
+
+        for from_paths in self.shortest_paths.iter() {
+            for path in from_paths.iter().flatten() {
+                if let Some(new_chromosome) = path.to_chromosome(&self.map) {
+                    starter_population.push(new_chromosome);
+                }
+            }
+        }
+
+        let (best, best_population) =
+            get_best_tracks_genetic_algorithm(&useful_coordinates, self, starter_population);
+        self.current_best_population = best_population;
 
         let mut ink_budget = 3;
+        let placement_coordinates =
+            self.calculate_placement_squares_from_path(&best.0, &mut ink_budget);
 
-        for path in best_paths {
-            placement_coordinates
-                .append(&mut self.calculate_placement_squares_from_path(&path, &mut ink_budget));
-            if ink_budget <= 0 {
-                break;
-            }
-        }
-
-        if !placement_coordinates.is_empty() {
-            return Action::placements_from_coordinate_vec(placement_coordinates);
-        }
-
-        eprintln!("Resorting to a tile, any tile...");
-        // Find the one track that will give you the most amount of points
-        let mut best_score = 0;
-        let mut best_coordinate = None;
-
-        for x in 0..self.map.width() {
-            for y in 0..self.map.height() {
-                let new_coord = Coord::new(x, y);
-                match self.map[new_coord].square_type {
-                    SquareType::Plains | SquareType::River | SquareType::Mountains => {}
-                    _ => continue,
-                }
-
-                let mut new_map = self.map.clone();
-                new_map[new_coord].square_type = SquareType::Tracks(PlayerType::Me);
-                let new_score = calculate_expected_score(&new_map, &self.towns);
-
-                if new_score.0 - new_score.1 > best_score {
-                    best_score = new_score.0 - new_score.1;
-                    best_coordinate = Some(new_coord);
-                }
-            }
-        }
-
-        if let Some(coordinate) = best_coordinate {
-            Action::placements_from_coordinate_vec(vec![coordinate])
-        } else {
-            vec![]
-        }
+        Action::placements_from_coordinate_vec(placement_coordinates.1)
     }
 
     pub fn calculate_paths_between_towns(&self) -> Vec<Path> {
@@ -690,50 +723,27 @@ impl Game {
         paths
     }
 
-    pub fn choose_best_track_placement_paths(&self) -> Vec<Vec<Coord>> {
-        self.desired_connections
-            .iter()
-            .filter_map(|(from, to)| {
-                self.shortest_paths[from.0][to.0]
-                    .as_ref()
-                    .filter(|p| p.is_active(from, to, &self.active_connections))
-            })
-            .sorted_by_key(|path| {
-                let mut new_map = self.map.clone();
-
-                for coord in &path.path {
-                    new_map[*coord].square_type = SquareType::Tracks(PlayerType::Me);
-                }
-
-                let expected_score = calculate_expected_score(&new_map, &self.towns);
-
-                (
-                    path.path.len(),
-                    path.ink_cost,
-                    expected_score.1 - expected_score.0,
-                )
-            })
-            .map(|path| path.path.clone())
-            .collect_vec()
-    }
-
     pub fn calculate_placement_squares_from_path(
         &self,
-        path: &Vec<Coord>,
+        path: &[Coord],
         ink_budget: &mut i16,
-    ) -> Vec<Coord> {
+    ) -> (Vec<usize>, Vec<Coord>) {
         let mut placements: Vec<Coord> = Vec::with_capacity(3);
+        let mut indices = Vec::with_capacity(3);
 
-        for coordinate in path {
+        for (i, coordinate) in path.iter().enumerate() {
             let square = &self.map[coordinate];
             match square.square_type {
                 SquareType::Tracks(_) | SquareType::Town(_) => continue,
-                SquareType::Inked => panic!("Cant place on destroyed square. How did we get here?"),
+                SquareType::Inked => {
+                    panic!("Can't place on destroyed square. How did we get here?")
+                }
                 _ => {}
             }
             let track_cost = square.track_cost() as i16;
             if track_cost <= *ink_budget {
                 placements.push(*coordinate);
+                indices.push(i);
                 *ink_budget -= track_cost;
 
                 if *ink_budget < 0 {
@@ -742,92 +752,74 @@ impl Game {
             }
         }
 
-        placements
+        (indices, placements)
     }
 
-    pub fn calculate_best_disruption(&self) -> Option<Action> {
-        let regions_to_disrupt = self
-            .regions
-            .iter()
-            .enumerate()
-            .filter(|(_, region)| region.is_inkable())
-            .sorted_by_key(|(_, region)| {
-                let mut enemy_tracks_count = 0;
-                let mut score = 0;
-                for coord in region.coords.iter() {
-                    match self.map[coord].square_type {
-                        SquareType::Tracks(owner) => match owner {
-                            PlayerType::Me => score -= 1,
-                            PlayerType::Foe => {
-                                score += 1;
-                                enemy_tracks_count += 1;
-                            }
-                            PlayerType::Neutral => enemy_tracks_count += 1,
-                        },
-                        _ => continue,
-                    }
-                }
-                (-enemy_tracks_count, -region.instability, -score)
-            })
-            .collect_vec();
+    pub fn calculate_best_disruption(&self, start_time: &Instant) -> Option<Action> {
+        let mut best_ranking = (isize::MAX, i16::MAX, i16::MAX);
+        let mut best_region_id = None;
 
-        if !regions_to_disrupt.is_empty() {
-            return Some(Action::DisruptRegion(regions_to_disrupt[0].0));
-        }
+        let mut map_copy = self.map.clone(); // This is the only time we're going to clone this!
 
-        let paths_to_disrupt = self
-            .desired_connections
-            .iter()
-            .filter_map(|(from, to)| {
-                if let Some(p) = &self.shortest_paths[from.0][to.0] {
-                    if let Some(active_points) = p.active_points(from, to, &self.active_connections)
-                        && active_points.is_negative()
-                    {
-                        Some((active_points, p))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            })
-            .sorted_by_key(|(points, _)| *points)
-            .collect_vec();
+        for (region_id, region) in self.regions.iter().enumerate() {
+            if !region.is_inkable() {
+                continue;
+            }
 
-        for (_, path) in paths_to_disrupt {
-            let mut best_disruption = (i16::MIN, None);
-            for coordinates in path.path.iter() {
-                let region = &self.regions[self.map[*coordinates].region_id];
-                if region.is_inkable() && region.instability > best_disruption.0 {
-                    best_disruption = (
-                        region.instability,
-                        Some(Action::DisruptTracks(*coordinates)),
+            let n_enemy_tracks = region
+                .coords
+                .iter()
+                .filter(|coord| {
+                    matches!(
+                        self.map[*coord].square_type,
+                        SquareType::Tracks(PlayerType::Foe)
                     )
-                }
+                })
+                .collect_vec()
+                .len() as i16;
+
+            if start_time.elapsed().as_millis() > 46 {
+                break;
             }
 
-            if best_disruption.1.is_some() {
-                return best_disruption.1;
+            let mut original_squares = Vec::with_capacity(3 * TURN_COUNT);
+
+            for coord in region.coords.iter() {
+                original_squares.push((*coord, map_copy[*coord]));
+                map_copy[*coord].square_type = SquareType::Inked;
+            }
+
+            let score = calculate_expected_score(&map_copy, &self.towns, None);
+
+            for (coord, original_square) in original_squares.iter().rev() {
+                // In case we have repeats
+                map_copy[*coord] = *original_square;
+            }
+
+            let total_score = score.1 as isize - score.0 as isize;
+
+            let new_ranking = if score.1 > 0 {
+                (total_score, -region.instability, -n_enemy_tracks)
+            } else {
+                (total_score, -n_enemy_tracks, -region.instability)
+            };
+
+            if new_ranking < best_ranking {
+                best_ranking = new_ranking;
+                best_region_id = Some(region_id);
             }
         }
 
-        let mut best_disruption = (i16::MIN, None);
-
-        for coordinates in self.enemy_tracks.iter() {
-            let region = &self.regions[self.map[*coordinates].region_id];
-            if region.is_inkable() && region.instability > best_disruption.0 {
-                best_disruption = (
-                    region.instability,
-                    Some(Action::DisruptTracks(*coordinates)),
-                )
-            }
+        if let Some(id) = best_region_id {
+            return Some(Action::DisruptRegion(id));
         }
 
-        best_disruption.1
+        // If there is nothing inkable, the game should have ended
+        None
     }
 
     pub fn print_map(&self) {
-        for row in self.map.0.iter() {
+        for row in self.map.map.iter() {
             let mut row_s = "".to_owned();
             for square in row {
                 row_s += square.to_string().as_str();
@@ -837,10 +829,10 @@ impl Game {
     }
 
     pub fn print_game_for_testing(&self) {
-        eprintln!("{} {}", self.map.width(), self.map.height());
+        eprintln!("{} {}", self.map.width, self.map.height);
         eprintln!("{}", self.regions.len());
 
-        for row in self.map.0.iter() {
+        for row in self.map.map.iter() {
             let mut s = String::new();
             for square in row.iter() {
                 let s_type = match square.square_type {
@@ -966,7 +958,7 @@ impl Ord for AStarState {
         other
             .f_score()
             .cmp(&self.f_score())
-            .then_with(|| self.direction_score.cmp(&other.direction_score))
+            .then_with(|| other.direction_score.cmp(&self.direction_score))
     }
 }
 
@@ -983,30 +975,25 @@ pub struct AStar {
 
 impl AStar {
     pub fn new(map: &Map2D<Square>) -> Self {
-        let a_star_map = map
-            .0
-            .iter()
-            .enumerate()
-            .map(|(y, row)| {
-                row.iter()
-                    .enumerate()
-                    .map(|(x, square)| {
-                        if square.is_buildable_or_reusable() {
-                            Some(AStarState::new(
-                                u16::MAX,
-                                u16::MAX,
-                                square.track_cost(),
-                                Coord::new(x, y),
-                                None,
-                                0,
-                            ))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
+        let mut a_star_map = Map2D::new([[None; 30]; 20], map.width, map.height);
+
+        for (y, row) in map.map.iter().enumerate() {
+            for (x, square) in row.iter().enumerate() {
+                let coord = Coord::new(x, y);
+                a_star_map[coord] = if square.is_buildable_or_reusable() {
+                    Some(AStarState::new(
+                        u16::MAX,
+                        u16::MAX,
+                        square.track_cost(),
+                        Coord::new(x, y),
+                        None,
+                        0,
+                    ))
+                } else {
+                    None
+                }
+            }
+        }
 
         Self { map: a_star_map }
     }
@@ -1028,7 +1015,6 @@ impl AStar {
                 return Some(Path::new(
                     current_state.g_score,
                     self.reconstruct_path(&map, current_state.node),
-                    self.map.height(),
                 ));
             }
 
@@ -1096,15 +1082,33 @@ fn calculate_path_points(path: &[Coord], map: &Map2D<Square>) -> i16 {
         .sum()
 }
 
-fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usize) {
+fn calculate_expected_score(
+    map: &Map2D<Square>,
+    towns: &[Town],
+    new_track: Option<Coord>,
+) -> (usize, usize) {
     let mut my_total_score = 0;
     let mut foe_total_score = 0;
 
     for town in towns.iter() {
-        let mut queue = VecDeque::from([(town.coord, 0, 0)]);
-        let mut visited: Map2D<bool> = Map2D::new(vec![vec![false; map.width()]; map.height()]);
+        let n_desired_connections = town.desired_connections_iter().collect_vec().len();
+        if n_desired_connections == 0 {
+            continue;
+        }
+        let mut n_connections_found = 0;
+        // let mut queue = VecDeque::from([(town.coord, 0, 0)]);
+        let mut queue = [(Coord::new(0, 0), 0, 0); 200];
+        let mut head = 0;
+        let mut tail = 0;
 
-        while let Some((coord, my_score, foe_score)) = queue.pop_front() {
+        queue[tail] = (town.coord, 0, 0);
+        tail += 1;
+
+        let mut visited: Map2D<bool> = Map2D::new([[false; 30]; 20], map.width, map.height);
+
+        while head < tail {
+            let (coord, my_score, foe_score) = queue[head];
+            head += 1;
             if visited[coord] {
                 continue;
             }
@@ -1114,11 +1118,21 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
             let mut my_extra_score = 0;
             let mut foe_extra_score = 0;
 
-            match &map[coord].square_type {
+            let square_type = if new_track == Some(coord) {
+                SquareType::Tracks(PlayerType::Me)
+            } else {
+                map[coord].square_type
+            };
+
+            match &square_type {
                 SquareType::Town(other_town_id) if town.is_desired_connection(other_town_id) => {
                     // eprintln!("Got from town {} to town {}, adding scores {} and {}", town.id.0, other_town.id.0, my_score, foe_score);
                     my_total_score += my_score;
                     foe_total_score += foe_score;
+                    n_connections_found += 1;
+                    if n_connections_found == n_desired_connections {
+                        break;
+                    }
                 }
                 SquareType::Tracks(track) => match track {
                     PlayerType::Me => my_extra_score = 1,
@@ -1134,21 +1148,197 @@ fn calculate_expected_score(map: &Map2D<Square>, towns: &[Town]) -> (usize, usiz
                     continue;
                 }
 
-                if map[neighbor].square_type == SquareType::Inked {
+                if !matches!(
+                    map[neighbor].square_type,
+                    SquareType::Town(_) | SquareType::Tracks(_)
+                ) {
                     // Technically redundant, but this is a good one for performance's sake.
                     continue;
                 }
 
-                queue.push_back((
+                queue[tail] = (
                     neighbor,
                     my_score + my_extra_score,
                     foe_score + foe_extra_score,
-                ));
+                );
+
+                tail += 1;
             }
         }
     }
 
     (my_total_score, foe_total_score)
+}
+
+const TURN_COUNT: usize = 4; // TODO: check what happens if this is higher/lower
+const CHROMOSOME_SIZE: usize = 3 * TURN_COUNT;
+const POPULATION_SIZE: usize = 80;
+const GENERATIONS: usize = 100;
+
+type TrackArray = [Coord; CHROMOSOME_SIZE];
+
+fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Square>) -> isize {
+    // TODO: rewrite calculate_placement_squares_from_path to avoid this
+    //  and the grossness of the remove below.
+    let mut track_vector = track_array.to_vec();
+
+    let mut result = 0_isize;
+    let mut original_squares = Vec::with_capacity(3 * TURN_COUNT);
+
+    for _ in 0..TURN_COUNT {
+        let mut ink_budget = 3;
+
+        let (indices, next_coordinates) =
+            game.calculate_placement_squares_from_path(&track_vector, &mut ink_budget);
+
+        for coord in next_coordinates.iter() {
+            original_squares.push((*coord, map[*coord]));
+
+            map[*coord].update_tracks(PlayerType::Me);
+        }
+
+        for i in indices.into_iter().rev() {
+            track_vector.swap_remove(i);
+        }
+
+        let (my_total_score, foe_total_score) = calculate_expected_score(map, &game.towns, None);
+        result += my_total_score as isize - foe_total_score as isize;
+    }
+
+    for (coord, original_square) in original_squares.iter().rev() {
+        // In case we have repeats
+        map[*coord] = *original_square;
+    }
+
+    result
+}
+
+fn get_best_tracks_genetic_algorithm(
+    all_buildable_coords: &[Coord],
+    game: &Game,
+    best_old_population: Vec<TrackArray>,
+) -> ((TrackArray, isize), Vec<(TrackArray, isize)>) {
+    let mut map_copy = game.map.clone(); // This is the only time we're going to clone this!
+
+    let default = all_buildable_coords[0];
+    eprintln!("Default coordinate is: {:?}", default);
+
+    let mut best_population_scored: Vec<(TrackArray, isize)> = vec![];
+
+    let start_time = Instant::now();
+    let timeout_ms = if game.turn == 1 { 900 } else { 40 };
+
+    let mut rng = StdRng::from_seed([42; 32]);
+
+    let uniform_in_chromosome = rand::distr::Uniform::try_from(0..CHROMOSOME_SIZE).unwrap();
+
+    let mut generation = 0;
+    let mut population = best_old_population;
+
+    let existing_size = population.len();
+
+    for _ in existing_size..POPULATION_SIZE {
+        let new_chromosome_option: Option<[Coord; CHROMOSOME_SIZE]> =
+            all_buildable_coords.choose_multiple_array(&mut rng);
+        if let Some(new_chromosome) = new_chromosome_option {
+            population.push(new_chromosome);
+        } else {
+            panic!("Couldn't make an array out of {all_buildable_coords:?}");
+        }
+    }
+
+    let nothing_move = [default; CHROMOSOME_SIZE];
+    let default_score = evaluate_chromosome(&nothing_move, game, &mut map_copy);
+    eprintln!("Comparing to default score of {default_score} over {TURN_COUNT} turns");
+
+    let mut best_of_the_best = (nothing_move, 0);
+
+    while game.turn == 1 || generation < GENERATIONS {
+        if start_time.elapsed().as_millis() >= timeout_ms {
+            eprintln!("Timeout at generation {generation} starting point!");
+            break;
+        }
+
+        let mut best = ([default; CHROMOSOME_SIZE], 0);
+        let mut second_best = ([default; CHROMOSOME_SIZE], 0);
+
+        best_population_scored.clear();
+
+        for chromosome in population.iter() {
+            // eprintln!("{:?}", chromosome.len());
+            let fitness = evaluate_chromosome(chromosome, game, &mut map_copy) - default_score;
+
+            if fitness > best.1 {
+                second_best = best;
+                best = (*chromosome, fitness);
+            } else if fitness > second_best.1 {
+                second_best = (*chromosome, fitness);
+            }
+
+            best_population_scored.push((*chromosome, fitness))
+        }
+
+        // eprintln!("Generation {generation} has best solution {:?}", best.1);
+        generation += 1;
+
+        if best.1 > best_of_the_best.1 {
+            eprintln!("Well, shit, I actually found a good chromosome! ({best:?})");
+            best_of_the_best = best;
+        }
+
+        population.clear();
+
+        population.push(best.0);
+        population.push(second_best.0);
+        population.push(best_of_the_best.0);
+
+        // If we want to weight by 'item.1 as usize + offset'
+        let min_score = best_population_scored
+            .iter()
+            .map(|(_, fitness)| *fitness)
+            .min()
+            .unwrap_or(0);
+        let offset = if min_score >= 0 { 1 } else { 1 - min_score } as usize;
+
+        for _ in 0..(POPULATION_SIZE / 2 - 1_usize) {
+            let cross_point = rng.sample(uniform_in_chromosome);
+
+            let parent_1 = &best_population_scored
+                .choose_weighted(&mut rng, |item| item.1 as usize + offset)
+                .unwrap();
+            let parent_2 = &best_population_scored
+                .choose_weighted(&mut rng, |item| item.1 as usize + offset)
+                .unwrap();
+
+            // eprintln!("{parent_1:?}, {parent_2:?}...");
+
+            let mut new_chromosome_1 = parent_1.0;
+            new_chromosome_1[cross_point..CHROMOSOME_SIZE]
+                .copy_from_slice(&parent_2.0[cross_point..CHROMOSOME_SIZE]);
+
+            let mut new_chromosome_2 = parent_2.0;
+            new_chromosome_2[cross_point..CHROMOSOME_SIZE]
+                .copy_from_slice(&parent_1.0[cross_point..CHROMOSOME_SIZE]);
+
+            let mutation_point = uniform_in_chromosome.sample(&mut rng);
+            new_chromosome_1[mutation_point] =
+                *all_buildable_coords.iter().choose(&mut rng).unwrap();
+
+            let mutation_point = uniform_in_chromosome.sample(&mut rng);
+            new_chromosome_2[mutation_point] =
+                *all_buildable_coords.iter().choose(&mut rng).unwrap();
+
+            population.push(new_chromosome_1);
+            population.push(new_chromosome_2);
+        }
+    }
+
+    eprintln!(
+        "Solution score with {} after {} generations is the winner!",
+        best_of_the_best.1, generation
+    );
+    eprintln!("Solution is {:?}", best_of_the_best.0);
+    (best_of_the_best, best_population_scored)
 }
 
 /**
@@ -1163,7 +1353,6 @@ pub fn main() {
     let height = get_input!(i16);
     let mut game = Game::get_new(width, height);
     game.get_towns();
-    game.find_shortest_paths_between_all_towns();
 
     // game loop
     loop {
@@ -1173,17 +1362,36 @@ pub fn main() {
         me.update_score(my_score);
         foe.update_score(foe_score);
 
-        let newly_inked_squares = game.get_turn_info(&me, &foe);
-        let duration_after_getting_turn_info = turn_start.elapsed().as_millis();
-        game.recalculate_disrupted_paths(newly_inked_squares);
-
+        game.get_turn_info(&me, &foe);
         eprintln!(
-            "Expected extra score at previous round: {:?}",
-            calculate_expected_score(&game.map, &game.towns)
+            "Getting turn info took {} ms",
+            turn_start.elapsed().as_millis()
         );
 
-        let mut placement_moves = game.calculate_track_placement_actions();
-        let disruption_move = game.calculate_best_disruption();
+        let real_turn_start = Instant::now();
+        // This is so fast, might as well
+        game.find_shortest_paths_between_all_towns();
+        let shorest_paths_end = real_turn_start.elapsed().as_millis();
+        eprintln!("Recalculating cheapest paths took {} ms", shorest_paths_end,);
+
+        // eprintln!(
+        //     "Expected extra score at previous round: {:?}",
+        //     calculate_expected_score(&game.map, &game.towns, None)
+        // );
+
+        let mut placement_moves = game.calculate_track_placement_actions(&real_turn_start);
+        let placement_moves_end = real_turn_start.elapsed().as_millis();
+        eprintln!(
+            "Calculating placement moves took {} ms",
+            placement_moves_end - shorest_paths_end,
+        );
+
+        let disruption_move = game.calculate_best_disruption(&real_turn_start);
+        let disruption_moves_end = real_turn_start.elapsed().as_millis();
+        eprintln!(
+            "Calculating disruption moves took {} ms",
+            disruption_moves_end - placement_moves_end,
+        );
 
         // Write an action using println!("message...");
         // To debug: eprintln!("Debug message...");
@@ -1206,11 +1414,6 @@ pub fn main() {
             .map(|action| action.to_string())
             .join(";");
 
-        eprintln!(
-            "Turn took {} ms, out of which {} ms was getting turn info",
-            turn_start.elapsed().as_millis(),
-            duration_after_getting_turn_info
-        );
         println!("{}", actions_string);
     }
 }
