@@ -1090,7 +1090,7 @@ fn calculate_expected_score(
         }
         let mut n_connections_found = 0;
         // let mut queue = VecDeque::from([(town.coord, 0, 0)]);
-        let mut queue = [(Coord::new(0, 0), 0, 0); 128];
+        let mut queue = [(Coord::new(0, 0), 0, 0); 200];
         let mut head = 0;
         let mut tail = 0;
 
@@ -1268,11 +1268,6 @@ fn get_best_tracks_genetic_algorithm(
                 second_best = (*chromosome, fitness);
             }
 
-            if start_time.elapsed().as_millis() >= timeout_ms {
-                eprintln!("Timeout at generation {generation}!");
-                break;
-            }
-
             best_population_scored.push((*chromosome, fitness))
         }
 
@@ -1295,11 +1290,12 @@ fn get_best_tracks_genetic_algorithm(
             .iter()
             .map(|(_, fitness)| *fitness)
             .min()
-            .unwrap();
+            .unwrap_or(0);
         let offset = if min_score >= 0 { 1 } else { 1 - min_score } as usize;
 
         for _ in 0..(POPULATION_SIZE / 2 - 1_usize) {
             let cross_point = rng.sample(uniform_in_chromosome);
+            
             let parent_1 = &best_population_scored
                 .choose_weighted(&mut rng, |item| item.1 as usize + offset)
                 .unwrap();
