@@ -740,6 +740,8 @@ impl Game {
         let mut best_ranking = (isize::MAX, i16::MAX, i16::MAX);
         let mut best_region_id = None;
 
+        let mut map_copy = self.map.clone(); // This is the only time we're going to clone this!
+
         for (region_id, region) in self.regions.iter().enumerate() {
             if !region.is_inkable() {
                 continue;
@@ -761,13 +763,18 @@ impl Game {
                 break;
             }
 
-            let mut new_map = self.map.clone();
+            let mut original_squares = Vec::with_capacity(3 * TURN_COUNT);
 
             for coord in region.coords.iter() {
-                new_map[*coord].square_type = SquareType::Inked;
+                original_squares.push((*coord, map_copy[*coord]));
+                map_copy[*coord].square_type = SquareType::Inked;
             }
 
-            let score = calculate_expected_score(&new_map, &self.towns, None);
+            let score = calculate_expected_score(&map_copy, &self.towns, None);
+
+            for (coord, original_square) in original_squares.iter().rev() { // In case we have repeats
+                map_copy[*coord] = *original_square;
+            }
 
             let total_score = score.1 as isize - score.0 as isize;
 
