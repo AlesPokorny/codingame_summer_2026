@@ -8,7 +8,6 @@ use std::ops::{Index, IndexMut};
 use std::time::Instant;
 
 use rand::prelude::*;
-use rand::seq::IteratorRandom;
 
 use itertools::Itertools;
 
@@ -1256,6 +1255,7 @@ fn get_best_tracks_genetic_algorithm(
     let mut rng = StdRng::from_seed([42; 32]);
 
     let uniform_in_chromosome = rand::distr::Uniform::try_from(0..CHROMOSOME_SIZE).unwrap();
+    let uniform_buildable_coord = rand::distr::Uniform::try_from(0..all_buildable_coords.len()).unwrap();
 
     let mut generation = 0;
     let mut population = best_old_population;
@@ -1346,12 +1346,12 @@ fn get_best_tracks_genetic_algorithm(
                 .copy_from_slice(&parent_1.0[cross_point..CHROMOSOME_SIZE]);
 
             let mutation_point = uniform_in_chromosome.sample(&mut rng);
-            new_chromosome_1[mutation_point] =
-                *all_buildable_coords.iter().choose(&mut rng).unwrap();
+            let idx = rng.sample(uniform_buildable_coord);
+            new_chromosome_1[mutation_point] = all_buildable_coords[idx];
 
             let mutation_point = uniform_in_chromosome.sample(&mut rng);
-            new_chromosome_2[mutation_point] =
-                *all_buildable_coords.iter().choose(&mut rng).unwrap();
+            let idx = rng.sample(uniform_buildable_coord);
+            new_chromosome_2[mutation_point] = all_buildable_coords[idx];
 
             population.push(new_chromosome_1);
             population.push(new_chromosome_2);
