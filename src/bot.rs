@@ -365,6 +365,12 @@ impl<T> IndexMut<Coord> for Map2D<T> {
     }
 }
 
+impl<T> IndexMut<&Coord> for Map2D<T> {
+    fn index_mut(&mut self, index: &Coord) -> &mut Self::Output {
+        &mut self.map[index.y][index.x]
+    }
+}
+
 #[derive(Clone)]
 pub struct Path {
     ink_cost: u16,
@@ -424,6 +430,7 @@ pub struct Game {
     pub towns: Vec<Town>,
     pub desired_connections: Vec<(TownID, TownID)>,
     pub shortest_paths: Vec<Vec<Option<Path>>>,
+    pub is_part_of_not_active_shortest_path: Map2D<bool>,
     pub current_best_population: Vec<(TrackArray, isize)>,
 }
 
@@ -462,6 +469,11 @@ impl Game {
             towns: Vec::new(),
             desired_connections: Vec::new(),
             shortest_paths: Vec::new(),
+            is_part_of_not_active_shortest_path: Map2D::new(
+                [[false; 30]; 20],
+                width as usize,
+                height as usize,
+            ),
             current_best_population: Vec::new(),
         }
     }
@@ -609,11 +621,21 @@ impl Game {
 
     pub fn find_shortest_paths_between_all_towns(&mut self) {
         let a_star = AStar::new(&self.map);
+        let mut is_part_of_not_active_shortest_path =
+            Map2D::new([[false; 30]; 20], self.map.width, self.map.height);
 
         for (from, to) in self.desired_connections.iter() {
-            self.shortest_paths[from.0][to.0] =
-                a_star.do_it(self.towns[from.0].coord, self.towns[to.0].coord);
+            if let Some(path) = a_star.do_it(self.towns[from.0].coord, self.towns[to.0].coord) {
+                if self.active_connections[from.0][to.0].is_none() {
+                    for coordinate in path.path.iter() {
+                        is_part_of_not_active_shortest_path[coordinate] = true;
+                    }
+                }
+                self.shortest_paths[from.0][to.0] = Some(path);
+            }
         }
+
+        self.is_part_of_not_active_shortest_path = is_part_of_not_active_shortest_path;
     }
 
     pub fn calculate_track_placement_actions(&mut self, _start_time: &Instant) -> Vec<Action> {
@@ -786,6 +808,10 @@ impl Game {
 
             if start_time.elapsed().as_millis() > 46 {
                 break;
+            }
+
+            if n_enemy_tracks == 0 {
+                continue;
             }
 
             let mut original_squares = Vec::with_capacity(3 * TURN_COUNT);
@@ -1103,7 +1129,7 @@ fn calculate_expected_score(
         }
         let mut n_connections_found = 0;
         // let mut queue = VecDeque::from([(town.coord, 0, 0)]);
-        let mut queue = [(Coord::new(0, 0), 0, 0); 300];
+        let mut queue = [(Coord::new(0, 0), 0, 0); 400];
         let mut head = 0;
         let mut tail = 0;
 
@@ -1196,6 +1222,7 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
 
     let mut result = 0_isize;
     let mut original_squares = [None; 3 * TURN_COUNT];
+    let mut tracks_on_path = 0;
 
     for i in 0..TURN_COUNT {
         let mut ink_budget = 3;
@@ -1207,6 +1234,10 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
             original_squares[i * 3 + j] = Some((*coord, map[*coord]));
 
             map[*coord].update_tracks(PlayerType::Me);
+
+            if game.is_part_of_not_active_shortest_path[coord] {
+                tracks_on_path += 1;
+            }
         }
 
         tracks = tracks
@@ -1224,7 +1255,7 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
         map[*coord] = *original_square;
     }
 
-    result
+    result * 100 + tracks_on_path
 }
 
 fn get_best_tracks_genetic_algorithm(
