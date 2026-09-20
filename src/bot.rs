@@ -1197,16 +1197,16 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
     let mut tracks = track_array.to_vec();
 
     let mut result = 0_isize;
-    let mut original_squares = Vec::with_capacity(3 * TURN_COUNT);
+    let mut original_squares = [None; 3 * TURN_COUNT];
 
-    for _ in 0..TURN_COUNT {
+    for i in 0..TURN_COUNT {
         let mut ink_budget = 3;
 
         let (next_coordinates, n_coordinates) =
             game.calculate_placement_squares_from_path(&tracks, &mut ink_budget);
 
-        for coord in next_coordinates[..n_coordinates].iter() {
-            original_squares.push((*coord, map[*coord]));
+        for (j, coord) in next_coordinates[..n_coordinates].iter().enumerate() {
+            original_squares[i * 3 + j] = Some((*coord, map[*coord]));
 
             map[*coord].update_tracks(PlayerType::Me);
         }
@@ -1221,7 +1221,7 @@ fn evaluate_chromosome(track_array: &TrackArray, game: &Game, map: &mut Map2D<Sq
         result += my_total_score as isize - foe_total_score as isize;
     }
 
-    for (coord, original_square) in original_squares.iter().rev() {
+    for (coord, original_square) in original_squares.iter().rev().flatten() {
         // In case we have repeats
         map[*coord] = *original_square;
     }
