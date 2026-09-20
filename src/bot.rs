@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::BinaryHeap;
 use std::fmt::{Debug, Display};
 use std::io;
 use std::ops::{Index, IndexMut};
@@ -148,7 +148,7 @@ impl Display for SquareType {
                 PlayerType::Neutral => "🇨🇭",
             },
         }
-            .to_owned();
+        .to_owned();
         write!(f, "{}", c)
     }
 }
@@ -684,8 +684,7 @@ impl Game {
 
         for from_paths in self.shortest_paths.iter() {
             for path in from_paths.iter().flatten() {
-                if let Some(new_chromosome) = path.to_chromosome(&self.map)
-                {
+                if let Some(new_chromosome) = path.to_chromosome(&self.map) {
                     starter_population.push(new_chromosome);
                 }
             }
