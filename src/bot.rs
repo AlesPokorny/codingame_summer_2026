@@ -625,6 +625,46 @@ impl Game {
             return vec![];
         }
 
+        let mut close_to_best: Map2D<bool> =
+            Map2D::new(vec![vec![false; self.map.width()]; self.map.height()]);
+        for from_paths in self.shortest_paths.iter() {
+            for to_path in from_paths {
+                if let Some(path) = to_path {
+                    for coord in path.path.iter() {
+                        let x = coord.x as i16;
+                        let y = coord.y as i16;
+
+                        #[rustfmt::skip]
+                        let deltas = [
+                            (0, 0),
+                            (1, 0), (0, 1), (-1, 0), (0, -1),
+                            (2, 0), (-2, 0), (0, 2), (0, -2), (1, 1), (-1, -1), (1, -1), (-1, 1),
+                        ];
+
+                        for (dx, dy) in deltas.iter() {
+                            let new_x = x + dx;
+                            let new_y = y + dy;
+
+                            if let Ok(close_coord) = Coord::from_numeric(
+                                new_x,
+                                new_y,
+                                self.map.width() as i16,
+                                self.map.height() as i16,
+                            ) {
+                                close_to_best[close_coord] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let useful_coordinates = all_inkable_coords
+            .iter()
+            .filter(|coord| close_to_best[*coord])
+            .cloned()
+            .collect_vec();
+
         let starter_population = self
             .current_best_population
             .iter()
@@ -634,7 +674,7 @@ impl Game {
             .collect();
 
         let (best, best_population) =
-            get_best_tracks_genetic_algorithm(&all_inkable_coords, self, starter_population);
+            get_best_tracks_genetic_algorithm(&useful_coordinates, self, starter_population);
         self.current_best_population = best_population;
 
         let mut ink_budget = 3;
